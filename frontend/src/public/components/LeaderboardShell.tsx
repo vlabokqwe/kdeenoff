@@ -14,7 +14,6 @@ import {
   fetchHistoryBoards,
   fetchSiteSettings,
   formatRaceWindowUtc,
-  formatSyncAgo,
   money,
   moneyShort,
   partnerLabel,
@@ -924,13 +923,7 @@ export function LeaderboardShell({
   const showBoardTabs = Boolean(
     switcher && (switcherBoards.length >= 2 || (effectiveArchiveMode && switcherBoards.length >= 1)),
   );
-  const isFinalLocked = Boolean(board && (isEnded || Number(board.archived) === 1));
   const raceWindowLabel = board ? formatRaceWindowUtc(board.starts_at, board.ends_at) : "";
-  const syncStatusLabel = board
-    ? isFinalLocked
-      ? "Final results locked"
-      : formatSyncAgo(board.updated_at, now) || "Standings synced"
-    : "";
 
   const selectBoardSlug = (nextSlug: string) => {
     if (!nextSlug || nextSlug === activeSlug) return;
@@ -1037,20 +1030,6 @@ export function LeaderboardShell({
             </a>
           )}
         </div>
-        {!isBoardLoading && board && (
-          <div className="lb__meta" data-lb-meta>
-            <span className={`lb__meta-status${isFinalLocked ? " is-locked" : " is-live"}`}>
-              <i className="lb__meta-dot" aria-hidden="true" />
-              <span>{syncStatusLabel}</span>
-            </span>
-            {raceWindowLabel && <span className="lb__meta-item">{raceWindowLabel}</span>}
-            {!collapse && promoCode && (
-              <span className="lb__meta-item">
-                Code: <strong>{promoCode}</strong>
-              </span>
-            )}
-          </div>
-        )}
       </header>
 
       <div className="lb__stage" data-lb-podium>
