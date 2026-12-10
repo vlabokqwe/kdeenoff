@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { copyText } from "../../hooks/useCopy";
+import { extractPromoCode } from "../../../shared/site";
 import { adminApi, errorCode } from "../../lib/api";
 import { IconCheck, IconCopy, IconExternal, IconPlus, IconRefresh, IconTrash } from "./AdminIcons";
 import type { SiteSettingsMap, ToastKind } from "./adminTypes";
@@ -116,7 +117,7 @@ export function SiteSettingsTab({ notify, onChanged }: SiteSettingsTabProps) {
           ? "1"
           : "0";
       map.empiredrop_signup_url =
-        incoming.empiredrop_signup_url ?? "https://empiredrop.com/r/KDEENOFF";
+        incoming.empiredrop_signup_url ?? "https://empiredrop.com/c/KDEENOFF";
       map.empiredrop_promo_code = incoming.empiredrop_promo_code ?? "";
       for (const [k, v] of Object.entries(incoming)) {
         if (!(k in map)) map[k] = String(v ?? "");
@@ -154,11 +155,17 @@ export function SiteSettingsTab({ notify, onChanged }: SiteSettingsTabProps) {
     e?.preventDefault();
     setSaving(true);
     try {
+      const normalized = {
+        ...draft,
+        promo_code: extractPromoCode(draft.promo_code),
+        empiredrop_promo_code: extractPromoCode(draft.empiredrop_promo_code),
+      };
       await adminApi("/api/admin/site", {
         method: "PUT",
-        body: { settings: draft },
+        body: { settings: normalized },
       });
-      setOriginal({ ...draft });
+      setDraft(normalized);
+      setOriginal({ ...normalized });
       onChanged();
       notify("Site settings saved", "success");
     } catch (err) {
@@ -339,7 +346,7 @@ export function SiteSettingsTab({ notify, onChanged }: SiteSettingsTabProps) {
               <input
                 type="url"
                 className="kadm-input"
-                placeholder="https://empiredrop.com/r/KDEENOFF"
+                placeholder="https://empiredrop.com/c/KDEENOFF"
                 value={draft.empiredrop_signup_url ?? ""}
                 onChange={(e) => setField("empiredrop_signup_url", e.target.value)}
               />

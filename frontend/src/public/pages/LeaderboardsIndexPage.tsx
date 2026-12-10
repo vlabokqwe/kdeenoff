@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { EmpireDropItemsBg } from "../components/EmpireDropItemsBg";
 import { LeaderboardShell } from "../components/LeaderboardShell";
 import { usePageMeta } from "../hooks/usePageMeta";
 import type { BoardTheme } from "../lib/types";
@@ -20,7 +21,9 @@ export function LeaderboardsIndexPage() {
       data-board-theme={boardTheme}
       aria-label="Leaderboards"
     >
-      <div className="board-section__bg" aria-hidden="true" />
+      <div className="board-section__bg" aria-hidden="true">
+        {boardTheme === "empiredrop" && <EmpireDropItemsBg />}
+      </div>
       <LeaderboardShell
         slug=""
         switcher

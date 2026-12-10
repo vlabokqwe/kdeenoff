@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { EmpireDropItemsBg } from "../components/EmpireDropItemsBg";
 import { Link } from "react-router-dom";
-import { partnerCode, site, type Partner } from "../../shared/site";
+import { extractPromoCode, extractPromoCodeFromUrl, partnerCode, site, type Partner } from "../../shared/site";
 import { KickStreamPlayer } from "../components/KickStreamPlayer";
 import { LeaderboardShell } from "../components/LeaderboardShell";
 import { StepsSection } from "../components/StepsSection";
@@ -520,8 +521,8 @@ function PartnerCard({ partner, index }: { partner: Partner; index: number }) {
                 className={!logoImg.ready ? "is-media-pending" : undefined}
                 src={partner.logo}
                 alt={partner.name}
-                width={partner.id === "empiredrop" ? 1246 : 1400}
-                height={partner.id === "empiredrop" ? 350 : 967}
+                width={partner.id === "empiredrop" ? 344 : 1400}
+                height={partner.id === "empiredrop" ? 64 : 967}
                 onLoad={logoImg.onLoad}
                 onError={logoImg.onError}
               />
@@ -655,7 +656,7 @@ export function HomePage() {
   const [homeLbTheme, setHomeLbTheme] = useState<BoardTheme>("zeus");
   const lbBgReady = usePosterReady(
     homeLbTheme === "empiredrop"
-      ? "/img/bg/leaderboard-irl-bg.webp"
+      ? "/img/partners/empiredrop-items/rolex-skydweller.png"
       : "/img/bg/leaderboard-clouds-crest.webp?v=4",
   );
 
@@ -669,7 +670,10 @@ export function HomePage() {
     };
   }, [dataRev]);
 
-  const livePromoCode = siteSettings.promo_code?.trim() || site.promoCode;
+  const livePromoCode =
+    extractPromoCode(siteSettings.promo_code) ||
+    extractPromoCodeFromUrl(siteSettings.partner_signup_url) ||
+    site.promoCode;
   const liveKickChannel = siteSettings.kick_channel?.trim() || site.kickChannel;
   const liveKickUrl = siteSettings.kick_url?.trim() || site.kickUrl;
   const liveTelegramUrl = siteSettings.telegram_url?.trim() || site.telegramUrl;
@@ -695,10 +699,15 @@ export function HomePage() {
             };
           }
           if (p.id === "empiredrop") {
+            const empireUrl = siteSettings.empiredrop_signup_url?.trim() || p.url;
+            const empireCode =
+              extractPromoCode(siteSettings.empiredrop_promo_code) ||
+              extractPromoCodeFromUrl(empireUrl) ||
+              livePromoCode;
             return {
               ...p,
-              code: siteSettings.empiredrop_promo_code?.trim() || livePromoCode,
-              url: siteSettings.empiredrop_signup_url?.trim() || p.url,
+              code: empireCode,
+              url: empireUrl,
             };
           }
           return p;
@@ -782,33 +791,33 @@ export function HomePage() {
   const contactSlots = [
     liveTelegramUrl
       ? ({
-          slot: "hooligan",
-          href: liveTelegramUrl,
-          scene: "/img/contacts/tg-scene.webp",
-          wordmark: "/img/contacts/tg-wordmark.webp",
-          wordmarkSize: [1400, 352],
-          title: "Telegram",
-        } as const)
+        slot: "hooligan",
+        href: liveTelegramUrl,
+        scene: "/img/contacts/tg-scene.webp",
+        wordmark: "/img/contacts/tg-wordmark.webp",
+        wordmarkSize: [1400, 352],
+        title: "Telegram",
+      } as const)
       : null,
     liveKickUrl
       ? ({
-          slot: "sortudo",
-          href: liveKickUrl,
-          scene: "/img/contacts/kick-scene.webp",
-          wordmark: "/img/contacts/kick-wordmark.webp",
-          wordmarkSize: [1400, 674],
-          title: "Kick",
-        } as const)
+        slot: "sortudo",
+        href: liveKickUrl,
+        scene: "/img/contacts/kick-scene.webp",
+        wordmark: "/img/contacts/kick-wordmark.webp",
+        wordmarkSize: [1400, 674],
+        title: "Kick",
+      } as const)
       : null,
     liveXUrl
       ? ({
-          slot: "count",
-          href: liveXUrl,
-          scene: "/img/contacts/x-scene.webp",
-          wordmark: "/img/contacts/x-wordmark.webp",
-          wordmarkSize: [1200, 752],
-          title: "X",
-        } as const)
+        slot: "count",
+        href: liveXUrl,
+        scene: "/img/contacts/x-scene.webp",
+        wordmark: "/img/contacts/x-wordmark.webp",
+        wordmarkSize: [1200, 752],
+        title: "X",
+      } as const)
       : null,
   ].filter((item): item is NonNullable<typeof item> => item !== null);
 
@@ -945,7 +954,9 @@ export function HomePage() {
                 aria-hidden="true"
               />
             )}
-            <div className="home-lb-card__bg" aria-hidden="true" />
+            <div className="home-lb-card__bg" aria-hidden="true">
+              {homeLbTheme === "empiredrop" && <EmpireDropItemsBg compact />}
+            </div>
             <LeaderboardShell
               slug=""
               switcher

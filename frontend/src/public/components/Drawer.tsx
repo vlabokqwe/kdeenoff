@@ -9,7 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
-import { partnerCode, site, type Partner } from "../../shared/site";
+import { extractPromoCode, extractPromoCodeFromUrl, partnerCode, site, type Partner } from "../../shared/site";
 import { copyText } from "../hooks/useCopy";
 import { useImgReady } from "../hooks/useMediaReady";
 import { useNow } from "../hooks/useNow";
@@ -308,17 +308,28 @@ export function Drawer() {
     (partner: Partner): string => {
       if (partner.id === "empiredrop") {
         return (
-          siteSettings?.empiredrop_promo_code?.trim() ||
-          siteSettings?.promo_code?.trim() ||
+          extractPromoCode(siteSettings?.empiredrop_promo_code) ||
+          extractPromoCodeFromUrl(siteSettings?.empiredrop_signup_url) ||
+          extractPromoCode(siteSettings?.promo_code) ||
           partnerCode(partner)
         );
       }
       if (partner.id === "500" || partner.id === partners[0]?.id) {
-        return siteSettings?.promo_code?.trim() || partnerCode(partner);
+        return (
+          extractPromoCode(siteSettings?.promo_code) ||
+          extractPromoCodeFromUrl(siteSettings?.partner_signup_url) ||
+          partnerCode(partner)
+        );
       }
       return partnerCode(partner);
     },
-    [partners, siteSettings?.promo_code, siteSettings?.empiredrop_promo_code],
+    [
+      partners,
+      siteSettings?.promo_code,
+      siteSettings?.partner_signup_url,
+      siteSettings?.empiredrop_promo_code,
+      siteSettings?.empiredrop_signup_url,
+    ],
   );
   const activePartner: Partner | undefined =
     partners.find((p) => p.id === selectedPartnerId) || partners[0];

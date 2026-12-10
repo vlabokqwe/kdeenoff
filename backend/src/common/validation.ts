@@ -10,6 +10,36 @@ export function normalizeBoardTheme(raw: unknown): BoardTheme {
   return "zeus";
 }
 
+export function extractPromoCodeFromUrl(rawUrl: unknown): string {
+  const input = String(rawUrl ?? "").trim();
+  if (!input || !/^https?:\/\//i.test(input)) return "";
+  try {
+    const parsed = new URL(input);
+    for (const key of ["c", "code", "ref", "r", "promo", "aff"]) {
+      const q = parsed.searchParams.get(key)?.trim();
+      if (q && /^[a-z0-9_-]{2,40}$/i.test(q)) return q;
+    }
+    const pathMatch = parsed.pathname.match(/\/(?:c|r|ref|code|promo)\/([a-z0-9_-]{2,40})\/?$/i);
+    if (pathMatch?.[1]) return pathMatch[1];
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    const last = parts[parts.length - 1] ?? "";
+    if (parts.length >= 2 && /^[a-z0-9_-]{2,40}$/i.test(last)) return last;
+  } catch {
+    const fallback = input.match(/(?:\/(?:c|r|ref|code)\/|[?&](?:c|code|ref|r|promo)=)([a-z0-9_-]{2,40})/i);
+    if (fallback?.[1]) return fallback[1];
+  }
+  return "";
+}
+
+export function extractPromoCode(raw: unknown): string {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) {
+    return extractPromoCodeFromUrl(trimmed).slice(0, 40);
+  }
+  return trimmed.slice(0, 40);
+}
+
 export function isString(v: unknown): v is string {
   return typeof v === "string";
 }

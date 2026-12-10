@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { extractPromoCode, extractPromoCodeFromUrl } from "../../../shared/site";
 import {
   buildWagerGrowthSchedule,
   clampWagerGrowthIntervalMs,
@@ -50,7 +51,7 @@ const FALLBACK_API_PROVIDERS: PartnerProviderMeta[] = [
     name: "EmpireDrop",
     website: "https://empiredrop.com",
     defaultPartnerKey: "empiredrop",
-    defaultSignupUrl: "https://empiredrop.com/r/KDEENOFF",
+    defaultSignupUrl: "https://empiredrop.com/c/KDEENOFF",
     requiresPublicKey: true,
     requiresPrivateKey: true,
     publicKeyLabel: "Public Key (X-Public-Key)",
@@ -504,7 +505,7 @@ export function LeaderboardsTab({
           avatar_style: newAvatarStyle,
           board_theme: newBoardTheme,
           badge: newBadge.trim(),
-          promo_code: newPromoCode.trim(),
+          promo_code: extractPromoCode(newPromoCode) || extractPromoCodeFromUrl(newPartnerUrl),
           sort_order: Math.floor(Number(newSortOrder) || 0),
           show_in_drawer: newShowInDrawer,
           show_on_home: newShowOnHome,
@@ -1030,7 +1031,7 @@ export function LeaderboardsTab({
             partner: cfgPartner.trim() || "stake",
             partner_signup_url: cfgPartnerUrl.trim(),
             badge: cfgBadge.trim(),
-            promo_code: cfgPromoCode.trim(),
+            promo_code: extractPromoCode(cfgPromoCode),
             sort_order: Math.floor(Number(cfgSortOrder) || 0),
             show_in_drawer: cfgShowInDrawer,
             show_on_home: cfgShowOnHome,
@@ -2144,7 +2145,18 @@ export function LeaderboardsTab({
                     className="kadm-input"
                     placeholder="https://stake.com/?c=KDEENOFF"
                     value={cfgPartnerUrl}
-                    onChange={(e) => setCfgPartnerUrl(e.target.value)}
+                    onChange={(e) => {
+                      const nextUrl = e.target.value;
+                      setCfgPartnerUrl(nextUrl);
+                      if (/empiredrop\.com/i.test(nextUrl)) {
+                        const p = cfgPartner.trim().toLowerCase();
+                        if (!p || p === "stake") setCfgPartner("empiredrop");
+                        const extracted = extractPromoCodeFromUrl(nextUrl);
+                        if (extracted && !cfgPromoCode.trim()) {
+                          setCfgPromoCode(extracted);
+                        }
+                      }
+                    }}
                   />
                 </label>
 
@@ -2861,7 +2873,18 @@ export function LeaderboardsTab({
                 type="url"
                 className="kadm-input"
                 value={newPartnerUrl}
-                onChange={(e) => setNewPartnerUrl(e.target.value)}
+                onChange={(e) => {
+                  const nextUrl = e.target.value;
+                  setNewPartnerUrl(nextUrl);
+                  if (/empiredrop\.com/i.test(nextUrl)) {
+                    const p = newPartner.trim().toLowerCase();
+                    if (!p || p === "stake") setNewPartner("empiredrop");
+                    const extracted = extractPromoCodeFromUrl(nextUrl);
+                    if (extracted && !newPromoCode.trim()) {
+                      setNewPromoCode(extracted);
+                    }
+                  }
+                }}
               />
             </label>
 

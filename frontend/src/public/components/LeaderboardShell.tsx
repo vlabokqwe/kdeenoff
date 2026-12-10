@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { partnerCode, site } from "../../shared/site";
+import { extractPromoCode, extractPromoCodeFromUrl, partnerCode, site } from "../../shared/site";
 import { useCopy } from "../hooks/useCopy";
 import { useImgReady } from "../hooks/useMediaReady";
 import { useNow } from "../hooks/useNow";
@@ -689,9 +689,9 @@ export function LeaderboardShell({
   const candidateSlug = validSelectedSlug || explicitSlug || pathSlug;
   const isViewingPastSlug = Boolean(
     !collapse &&
-      candidateSlug &&
-      pastBoards.some((b) => b.slug === candidateSlug) &&
-      !liveBoards.some((b) => b.slug === candidateSlug),
+    candidateSlug &&
+    pastBoards.some((b) => b.slug === candidateSlug) &&
+    !liveBoards.some((b) => b.slug === candidateSlug),
   );
   const effectiveArchiveMode = Boolean(!collapse && pastBoards.length > 0 && (archiveMode || isViewingPastSlug));
   const switcherBoards = effectiveArchiveMode ? pastBoards : liveBoards;
@@ -880,9 +880,11 @@ export function LeaderboardShell({
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "");
+  const boardUrlLower = String(board?.partner_signup_url || "").trim().toLowerCase();
   const isEmpirePartner =
     partnerRawKey === "empiredrop" ||
     partnerRawKey === "empire" ||
+    boardUrlLower.includes("empiredrop.com") ||
     (isEmpireTheme && !board?.partner);
   const is500Partner =
     !isEmpirePartner &&
@@ -892,28 +894,38 @@ export function LeaderboardShell({
       partnerRawKey === "500casino");
 
   const liveSitePromoCode =
-    siteSettings.promo_code?.trim() ||
+    extractPromoCode(siteSettings.promo_code) ||
+    extractPromoCodeFromUrl(siteSettings.partner_signup_url) ||
     (defaultPartner ? partnerCode(defaultPartner) : site.promoCode);
-  const promoCode =
-    board?.promo_code?.trim() ||
-    (isEmpirePartner ? siteSettings.empiredrop_promo_code?.trim() || liveSitePromoCode : liveSitePromoCode);
-  const { copied, copy } = useCopy(promoCode);
-
-  const theme = board
-    ? partnerTheme(board.partner)
-    : isEmpireTheme
-      ? "empiredrop"
-      : "stake";
-  const partnerCtaLabel = board?.partner
-    ? partnerLabel(board.partner)
-    : isEmpireTheme
-      ? "EmpireDrop"
-      : partnerLabel(siteSettings.partner_name || defaultPartner?.name);
   const signupHref =
     board?.partner_signup_url ||
     (isEmpirePartner
-      ? siteSettings.empiredrop_signup_url || empirePartnerConfig?.url || "https://empiredrop.com/r/KDEENOFF"
+      ? siteSettings.empiredrop_signup_url || empirePartnerConfig?.url || "https://empiredrop.com/c/KDEENOFF"
       : siteSettings.partner_signup_url || defaultPartner?.url || "#");
+  const promoCode =
+    extractPromoCode(board?.promo_code) ||
+    extractPromoCodeFromUrl(board?.partner_signup_url) ||
+    (isEmpirePartner
+      ? extractPromoCode(siteSettings.empiredrop_promo_code) ||
+        extractPromoCodeFromUrl(siteSettings.empiredrop_signup_url) ||
+        liveSitePromoCode
+      : liveSitePromoCode);
+  const { copied, copy } = useCopy(promoCode);
+
+  const theme = isEmpirePartner
+    ? "empiredrop"
+    : board
+      ? partnerTheme(board.partner)
+      : isEmpireTheme
+        ? "empiredrop"
+        : "stake";
+  const partnerCtaLabel = isEmpirePartner
+    ? "EmpireDrop"
+    : board?.partner
+      ? partnerLabel(board.partner)
+      : isEmpireTheme
+        ? "EmpireDrop"
+        : partnerLabel(siteSettings.partner_name || defaultPartner?.name);
   const poolShort = board ? moneyShort(board.prize_pool_cents) : "$—";
 
   const zeusCardBg = useImgReady(
@@ -926,14 +938,11 @@ export function LeaderboardShell({
   const zeusWordmark = useImgReady(
     zeusTheme && !collapse
       ? isEmpirePartner
-        ? "/img/partners/empiredrop-wordmark.webp"
+        ? "/img/partners/empiredrop-logo.svg"
         : is500Partner
           ? "/img/partners/500-wordmark-zeus.webp"
           : undefined
       : undefined,
-  );
-  const empireMascotImg = useImgReady(
-    isEmpireTheme && !collapse ? "/img/partners/empiredrop-irl-showcase.webp" : undefined,
   );
 
   useEffect(() => {
@@ -1555,23 +1564,7 @@ export function LeaderboardShell({
               onLoad={zeusCardBg.onLoad}
               onError={zeusCardBg.onError}
             />
-            {isEmpireTheme ? (
-              <div className="zeus-partner-card__mascot zeus-partner-card__mascot--irl" aria-hidden="true">
-                <img
-                  ref={empireMascotImg.ref}
-                  className={!empireMascotImg.ready ? "is-media-pending" : undefined}
-                  src="/img/partners/empiredrop-irl-showcase.webp"
-                  alt=""
-                  width={1206}
-                  height={1300}
-                  decoding="async"
-                  onLoad={empireMascotImg.onLoad}
-                  onError={empireMascotImg.onError}
-                />
-              </div>
-            ) : (
-              <ZeusPartnerMascot />
-            )}
+            {!isEmpireTheme && <ZeusPartnerMascot />}
 
             <div className="zeus-partner-card__copy">
               <h3 className="zeus-partner-card__name">
@@ -1585,12 +1578,12 @@ export function LeaderboardShell({
                       className={!zeusWordmark.ready ? "is-media-pending" : undefined}
                       src={
                         isEmpirePartner
-                          ? "/img/partners/empiredrop-wordmark.webp"
+                          ? "/img/partners/empiredrop-logo.svg"
                           : "/img/partners/500-wordmark-zeus.webp"
                       }
                       alt={partnerCtaLabel}
-                      width={isEmpirePartner ? 1246 : 1428}
-                      height={isEmpirePartner ? 350 : 1011}
+                      width={isEmpirePartner ? 344 : 1428}
+                      height={isEmpirePartner ? 64 : 1011}
                       decoding="async"
                       onLoad={zeusWordmark.onLoad}
                       onError={zeusWordmark.onError}

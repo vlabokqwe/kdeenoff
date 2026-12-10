@@ -276,7 +276,7 @@ const EMPIREDROP_META: PartnerProviderMeta = {
   name: "EmpireDrop",
   website: "https://empiredrop.com",
   defaultPartnerKey: "empiredrop",
-  defaultSignupUrl: "https://empiredrop.com/r/KDEENOFF",
+  defaultSignupUrl: "https://empiredrop.com/c/KDEENOFF",
   requiresPublicKey: true,
   requiresPrivateKey: true,
   publicKeyLabel: "Public Key (X-Public-Key)",

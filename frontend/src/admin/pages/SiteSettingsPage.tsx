@@ -157,7 +157,7 @@ export function SiteSettingsPage() {
                 type="url"
                 name="empiredrop_signup_url"
                 className="admin-input"
-                defaultValue={settings?.empiredrop_signup_url || "https://empiredrop.com/r/KDEENOFF"}
+                defaultValue={settings?.empiredrop_signup_url || "https://empiredrop.com/c/KDEENOFF"}
               />
             </div>
             <div className="admin-form-group">

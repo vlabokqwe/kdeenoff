@@ -2,7 +2,7 @@
  * Shared helpers for leaderboard data (sidebar cards, home dashboard, board shells)
  * and the countdown / money formatting used across the site.
  */
-import { site } from "../../shared/site";
+import { extractPromoCode, extractPromoCodeFromUrl, site } from "../../shared/site";
 import type { Board, BoardTheme, SiteSettings } from "./types";
 
 const BOARDS_TTL_MS = 15_000;
@@ -23,7 +23,7 @@ export function defaultSiteSettings(): SiteSettings {
     telegram_url: site.telegramUrl,
     home_card_500_hidden: "0",
     home_card_empiredrop_hidden: "0",
-    empiredrop_signup_url: site.partners[1]?.url || "https://empiredrop.com/r/KDEENOFF",
+    empiredrop_signup_url: site.partners[1]?.url || "https://empiredrop.com/c/KDEENOFF",
     empiredrop_promo_code: "",
   };
 }
@@ -55,8 +55,18 @@ export function fetchSiteSettings(): Promise<SiteSettings> {
       )
       .then((data) => {
         const raw = data?.settings || {};
+        const parsedPromo =
+          extractPromoCode(raw.promo_code) ||
+          extractPromoCodeFromUrl(raw.partner_signup_url) ||
+          defaults.promo_code;
+        const parsedEmpireUrl =
+          raw.empiredrop_signup_url?.trim() || defaults.empiredrop_signup_url;
+        const parsedEmpirePromo =
+          extractPromoCode(raw.empiredrop_promo_code) ||
+          extractPromoCodeFromUrl(raw.empiredrop_promo_code) ||
+          extractPromoCodeFromUrl(raw.empiredrop_signup_url);
         return {
-          promo_code: raw.promo_code?.trim() || defaults.promo_code,
+          promo_code: parsedPromo,
           partner_name: raw.partner_name?.trim() || defaults.partner_name,
           partner_signup_url: raw.partner_signup_url?.trim() || defaults.partner_signup_url,
           headline_prize: raw.headline_prize?.trim() || defaults.headline_prize,
@@ -69,9 +79,8 @@ export function fetchSiteSettings(): Promise<SiteSettings> {
             raw.home_card_empiredrop_hidden === "1" || raw.home_card_empiredrop_hidden === "true"
               ? "1"
               : "0",
-          empiredrop_signup_url:
-            raw.empiredrop_signup_url?.trim() || defaults.empiredrop_signup_url,
-          empiredrop_promo_code: raw.empiredrop_promo_code?.trim() || "",
+          empiredrop_signup_url: parsedEmpireUrl,
+          empiredrop_promo_code: parsedEmpirePromo,
         };
       })
       .catch(() => defaults);

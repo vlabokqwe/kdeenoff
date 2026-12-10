@@ -20,6 +20,8 @@ import {
   asInt,
   asString,
   asTrimmed,
+  extractPromoCode,
+  extractPromoCodeFromUrl,
   isValidSlug,
   normalizeBoardTheme,
   toSlug,
@@ -361,13 +363,17 @@ export class AdminService {
       }
 
       const prizePoolCents = Math.max(0, Math.floor(Number(body.prize_pool_cents) || 0));
-      const partner = asTrimmed(body.partner) || "stake";
       const partnerUrl = asTrimmed(body.partner_signup_url) || "https://stake.com/?c=KDEENOFF";
+      const partner = asTrimmed(body.partner) || (/empiredrop\.com/i.test(partnerUrl) ? "empiredrop" : "stake");
       const avatarStyle = asTrimmed(body.avatar_style) || "kdeenoff";
       const rawBoardTheme =
         body.board_theme !== undefined && body.board_theme !== null ? asTrimmed(body.board_theme) : "";
       const badge = asTrimmed(body.badge).slice(0, 24);
-      const promoCode = asTrimmed(body.promo_code).slice(0, 40);
+      const promoCode =
+        extractPromoCode(body.promo_code) ||
+        (body.promo_code === undefined || body.promo_code === null
+          ? extractPromoCodeFromUrl(partnerUrl)
+          : "");
       const sortOrder = body.sort_order !== undefined ? (asInt(body.sort_order) ?? 0) : 0;
       const showInDrawer =
         body.show_in_drawer !== undefined ? (asBool(body.show_in_drawer) ? 1 : 0) : 1;
@@ -601,12 +607,14 @@ export class AdminService {
         body.prize_pool_cents !== undefined && body.prize_pool_cents !== null
           ? Math.max(0, Math.floor(Number(body.prize_pool_cents) || 0))
           : board.prize_pool_cents;
-      const partner =
-        body.partner !== undefined && body.partner !== null ? asTrimmed(body.partner) : board.partner;
       const partnerUrl =
         body.partner_signup_url !== undefined && body.partner_signup_url !== null
           ? asTrimmed(body.partner_signup_url)
           : board.partner_signup_url;
+      const rawPartner =
+        body.partner !== undefined && body.partner !== null ? asTrimmed(body.partner) : board.partner;
+      const partner =
+        !rawPartner && /empiredrop\.com/i.test(partnerUrl) ? "empiredrop" : rawPartner;
       const avatarStyle =
         body.avatar_style !== undefined && body.avatar_style !== null
           ? asTrimmed(body.avatar_style)
@@ -652,8 +660,8 @@ export class AdminService {
           : String(board.badge ?? "");
       const promoCode =
         body.promo_code !== undefined && body.promo_code !== null
-          ? asTrimmed(body.promo_code).slice(0, 40)
-          : String(board.promo_code ?? "");
+          ? extractPromoCode(body.promo_code)
+          : extractPromoCode(board.promo_code);
       const sortOrder =
         body.sort_order !== undefined && body.sort_order !== null
           ? (asInt(body.sort_order) ?? 0)
@@ -1984,7 +1992,10 @@ export class AdminService {
         if (!/^[a-z][a-z0-9_]{0,63}$/.test(key)) {
           return badRequest(`Invalid key: ${key}`);
         }
-        const value = asString(rawVal);
+        const value =
+          key === "promo_code" || key === "empiredrop_promo_code"
+            ? extractPromoCode(rawVal)
+            : asString(rawVal);
         keys.push(key);
         stmts.push(
           this.db.stmt(
@@ -2007,7 +2018,10 @@ export class AdminService {
       if (!body || typeof body !== "object") return badRequest();
       const key = asTrimmed(body.key);
       if (!/^[a-z][a-z0-9_]{0,63}$/.test(key)) return badRequest("Invalid key");
-      const value = asString(body.value);
+      const value =
+        key === "promo_code" || key === "empiredrop_promo_code"
+          ? extractPromoCode(body.value)
+          : asString(body.value);
 
       await this.db.run(
         `INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)

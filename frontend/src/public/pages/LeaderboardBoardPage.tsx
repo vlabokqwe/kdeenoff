@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
+import { EmpireDropItemsBg } from "../components/EmpireDropItemsBg";
 import { LeaderboardShell } from "../components/LeaderboardShell";
 import { usePageMeta } from "../hooks/usePageMeta";
 import { validSlug } from "../lib/boards";
@@ -50,7 +51,11 @@ export function LeaderboardBoardPage() {
       data-board-theme={boardMissing ? undefined : boardTheme}
       aria-label="Leaderboard"
     >
-      {!boardMissing && <div className="board-section__bg" aria-hidden="true" />}
+      {!boardMissing && (
+        <div className="board-section__bg" aria-hidden="true">
+          {boardTheme === "empiredrop" && <EmpireDropItemsBg />}
+        </div>
+      )}
       <LeaderboardShell
         slug={cleanSlug}
         switcher
