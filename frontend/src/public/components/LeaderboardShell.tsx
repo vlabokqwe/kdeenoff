@@ -1468,8 +1468,8 @@ export function LeaderboardShell({
                           : "/img/partners/500-wordmark-zeus.webp"
                       }
                       alt={partnerCtaLabel}
-                      width={isEmpirePartner ? 344 : 1428}
-                      height={isEmpirePartner ? 64 : 1011}
+                      width={isEmpirePartner ? 400 : 1428}
+                      height={isEmpirePartner ? 74 : 1011}
                       decoding="async"
                       onLoad={zeusWordmark.onLoad}
                       onError={zeusWordmark.onError}
