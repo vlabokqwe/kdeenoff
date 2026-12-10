@@ -56,7 +56,7 @@ function resolveAvatarUrl(player: Row, board: Row): string {
 
 @Injectable()
 export class LeaderboardsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: DatabaseService) { }
 
   async handleGetSiteSettings(): Promise<HttpResult> {
     try {

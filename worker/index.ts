@@ -464,6 +464,13 @@ export default {
             `[Cron] scheduled wager growth failed: ${(err as Error)?.message || err}`,
           );
         }
+        try {
+          await services.partnerSync.runScheduledPartnerSync();
+        } catch (err) {
+          console.error(
+            `[Cron] scheduled partner sync failed: ${(err as Error)?.message || err}`,
+          );
+        }
       })(),
     );
   },

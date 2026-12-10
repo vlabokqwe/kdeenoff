@@ -98,6 +98,8 @@ function normalizeAvatarUrl(raw: unknown): string {
 
 async function empireDropGet<T>(path: string, creds: PartnerCredentials): Promise<T> {
   const url = `${EMPIREDROP_API_BASE}${path}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let res: Response;
   try {
     res = await fetch(url, {
@@ -107,11 +109,13 @@ async function empireDropGet<T>(path: string, creds: PartnerCredentials): Promis
         "X-Private-Key": creds.privateKey,
         Accept: "application/json",
       },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: controller.signal,
     });
   } catch (err) {
     const msg = (err as Error)?.message || String(err);
     throw new Error(`EmpireDrop request failed: ${msg}`);
+  } finally {
+    clearTimeout(timer);
   }
 
   const ct = (res.headers.get("content-type") || "").toLowerCase();

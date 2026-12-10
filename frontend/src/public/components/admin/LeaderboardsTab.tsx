@@ -401,7 +401,7 @@ export function LeaderboardsTab({
           setApiProviders(res.providers);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [loadBoards]);
 
   useEffect(() => {
@@ -1135,19 +1135,19 @@ export function LeaderboardsTab({
     const schedulePreview =
       inspectedPlayer && inspectedDraft
         ? buildWagerGrowthSchedule({
-            playerId: inspectedPlayer.id,
-            boardId: board.id,
-            startWageredCents: usdInputToCents(inspectedDraft.wageredUsd),
-            targetPct:
-              inspectedDraft.wagGrowthPct.trim() !== ""
-                ? Number(inspectedDraft.wagGrowthPct)
-                : Number(board.auto_wager_growth_pct) || 3,
-            intervalMs:
-              inspectedDraft.wagGrowthHours.trim() !== ""
-                ? Number(inspectedDraft.wagGrowthHours) * 3_600_000
-                : Number(board.auto_wager_growth_interval_ms) || 43_200_000,
-            now,
-          })
+          playerId: inspectedPlayer.id,
+          boardId: board.id,
+          startWageredCents: usdInputToCents(inspectedDraft.wageredUsd),
+          targetPct:
+            inspectedDraft.wagGrowthPct.trim() !== ""
+              ? Number(inspectedDraft.wagGrowthPct)
+              : Number(board.auto_wager_growth_pct) || 3,
+          intervalMs:
+            inspectedDraft.wagGrowthHours.trim() !== ""
+              ? Number(inspectedDraft.wagGrowthHours) * 3_600_000
+              : Number(board.auto_wager_growth_interval_ms) || 43_200_000,
+          now,
+        })
         : [];
 
     const activeNewProvider =
@@ -1192,13 +1192,12 @@ export function LeaderboardsTab({
             <span className="kadm-badge kadm-badge--muted">{partnerLabel(board.partner)}</span>
             {board.api_provider ? (
               <span
-                className={`kadm-badge ${
-                  board.api_last_sync_error
+                className={`kadm-badge ${board.api_last_sync_error
                     ? "kadm-badge--warn"
                     : board.api_sync_enabled
                       ? "kadm-badge--live"
                       : "kadm-badge--muted"
-                }`}
+                  }`}
               >
                 {board.api_last_sync_error
                   ? "API Error"
@@ -3110,13 +3109,12 @@ export function LeaderboardsTab({
                       )}
                       {b.api_provider ? (
                         <span
-                          className={`kadm-badge ${
-                            b.api_last_sync_error
+                          className={`kadm-badge ${b.api_last_sync_error
                               ? "kadm-badge--warn"
                               : b.api_sync_enabled
                                 ? "kadm-badge--live"
                                 : "kadm-badge--muted"
-                          }`}
+                            }`}
                         >
                           {b.api_sync_enabled
                             ? `API: ${partnerLabel(b.api_provider)}`
