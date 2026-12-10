@@ -26,7 +26,6 @@ export function LeaderboardsIndexPage() {
       </div>
       <LeaderboardShell
         slug=""
-        switcher
         heading="h1"
         plain
         podiumArt

@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { extractPromoCode, extractPromoCodeFromUrl, partnerCode, site } from "../../shared/site";
 import { useCopy } from "../hooks/useCopy";
 import { useImgReady } from "../hooks/useMediaReady";
 import { useNow } from "../hooks/useNow";
 import { ApiError, getJson } from "../lib/api";
 import {
-  boardCadence,
   boardHref,
   defaultSiteSettings,
   dhms,
   fetchBoards,
-  fetchHistoryBoards,
   fetchSiteSettings,
   formatRaceWindowUtc,
   money,
@@ -615,7 +613,6 @@ function ZeusArchitrave({ wide = false }: { wide?: boolean }) {
 
 export interface LeaderboardShellProps {
   slug?: string;
-  switcher?: boolean;
   collapse?: boolean;
   homeOnly?: boolean;
   heading?: "h1" | "h2";
@@ -628,7 +625,6 @@ export interface LeaderboardShellProps {
 
 export function LeaderboardShell({
   slug = "",
-  switcher = false,
   collapse = false,
   homeOnly = false,
   heading: Heading = "h2",
@@ -639,17 +635,13 @@ export function LeaderboardShell({
   onBoardThemeChange,
 }: LeaderboardShellProps) {
   const location = useLocation();
-  const navigate = useNavigate();
   const now = useNow();
   const { dataRev } = useUi();
   const { account, accountRev } = useSession();
 
   const [boards, setBoards] = useState<Board[]>([]);
-  const [historyBoards, setHistoryBoards] = useState<Board[]>([]);
   const [boardsLoaded, setBoardsLoaded] = useState(false);
-  const [archiveMode, setArchiveMode] = useState(false);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => defaultSiteSettings());
-  const [selectedSlug, setSelectedSlug] = useState<string>("");
   const [detail, setDetail] = useState<BoardDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -666,39 +658,11 @@ export function LeaderboardShell({
     return active.length > 0 ? active : visibleBoards;
   }, [visibleBoards, now]);
 
-  const pastBoards = useMemo(() => {
-    const liveSlugs = new Set(liveBoards.map((b) => b.slug));
-    const seen = new Set<string>();
-    const out: Board[] = [];
-    for (const b of historyBoards) {
-      if (!b.slug || liveSlugs.has(b.slug) || seen.has(b.slug)) continue;
-      seen.add(b.slug);
-      out.push(b);
-    }
-    return out;
-  }, [historyBoards, liveBoards]);
-
   const explicitSlug = slug.trim();
   const pathSlug = slugFromPath(location.pathname) || "";
-  const validSelectedSlug =
-    selectedSlug && (!homeOnly || visibleBoards.some((b) => b.slug === selectedSlug))
-      ? selectedSlug
-      : "";
-  const candidateSlug = validSelectedSlug || explicitSlug || pathSlug;
-  const isViewingPastSlug = Boolean(
-    !collapse &&
-    candidateSlug &&
-    pastBoards.some((b) => b.slug === candidateSlug) &&
-    !liveBoards.some((b) => b.slug === candidateSlug),
-  );
-  const effectiveArchiveMode = Boolean(!collapse && pastBoards.length > 0 && (archiveMode || isViewingPastSlug));
-  const switcherBoards = effectiveArchiveMode ? pastBoards : liveBoards;
+  const candidateSlug = explicitSlug || pathSlug;
   const activeSlug =
-    candidateSlug || switcherBoards[0]?.slug || visibleBoards[0]?.slug || "";
-
-  useEffect(() => {
-    setSelectedSlug("");
-  }, [explicitSlug, pathSlug]);
+    candidateSlug || liveBoards[0]?.slug || visibleBoards[0]?.slug || "";
 
   useEffect(() => {
     let alive = true;
@@ -707,18 +671,13 @@ export function LeaderboardShell({
       setBoards(list);
       setBoardsLoaded(true);
     });
-    if (!collapse) {
-      fetchHistoryBoards().then((hist) => {
-        if (alive) setHistoryBoards(hist);
-      });
-    }
     fetchSiteSettings().then((settings) => {
       if (alive) setSiteSettings(settings);
     });
     return () => {
       alive = false;
     };
-  }, [dataRev, collapse]);
+  }, [dataRev]);
 
   useEffect(() => {
     if (!boardsLoaded && !explicitSlug && !pathSlug) return;
@@ -824,7 +783,7 @@ export function LeaderboardShell({
       if (!player.empty_spot) {
         if (Number(player.rank) >= 1) byRank.set(Number(player.rank), player);
         else unranked.push(player);
-      } else if (Number(player.prize_cents) > 0 && !byRank.has(r)) {
+      } else if (!byRank.has(r)) {
         byRank.set(r, player);
       }
     });
@@ -854,7 +813,8 @@ export function LeaderboardShell({
   const showSkeleton = isBoardLoading;
   const hasRows =
     !error &&
-    (showSkeleton || (detail !== null && (listed.length > 0 || tablePlayers.length > 0)));
+    (showSkeleton ||
+      (detail !== null && (listed.length > 0 || players.length > 0 || tablePlayers.length > 0)));
   const markBrokenAvatar = (url: string) => {
     setBrokenAvatars((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
   };
@@ -863,7 +823,7 @@ export function LeaderboardShell({
   const empirePartnerConfig = site.partners.find((p) => p.id === "empiredrop");
   const previewBoard =
     board ||
-    switcherBoards.find((b) => b.slug === activeSlug) ||
+    liveBoards.find((b) => b.slug === activeSlug) ||
     boards.find((b) => b.slug === activeSlug);
   const activeBoardTheme: BoardTheme = zeusTheme
     ? normalizeBoardTheme(previewBoard?.board_theme)
@@ -1097,27 +1057,13 @@ export function LeaderboardShell({
     </>
   );
 
-  const showArchiveToggle = Boolean(!collapse && switcher && pastBoards.length > 0);
-  const showBoardTabs = Boolean(
-    switcher && (switcherBoards.length >= 2 || (effectiveArchiveMode && switcherBoards.length >= 1)),
-  );
   const raceWindowLabel = board ? formatRaceWindowUtc(board.starts_at, board.ends_at) : "";
-
-  const selectBoardSlug = (nextSlug: string) => {
-    if (!nextSlug || nextSlug === activeSlug) return;
-    if (pathSlug) {
-      navigate(boardHref(nextSlug));
-    } else {
-      setSelectedSlug(nextSlug);
-    }
-  };
 
   return (
     <div
       className={rootClasses}
       data-leaderboard-shell
       data-lb-slug={slug}
-      data-lb-switcher={switcher ? "" : undefined}
       data-lb-collapse={collapse ? "" : undefined}
       data-partner={theme}
       data-board-theme={activeBoardTheme}
@@ -1136,67 +1082,8 @@ export function LeaderboardShell({
         {!collapse && (
           <p className="lead lb__subtitle-spacer" data-lb-subtitle aria-hidden="true" />
         )}
-        <div className="lb__controls">
-          {showArchiveToggle && (
-            <div className="seg lb__mode-seg" role="tablist" aria-label="Leaderboard period">
-              <button
-                type="button"
-                className="seg__btn"
-                role="tab"
-                aria-selected={!effectiveArchiveMode}
-                onClick={() => {
-                  if (!effectiveArchiveMode) return;
-                  setArchiveMode(false);
-                  const target = liveBoards[0]?.slug;
-                  if (target) selectBoardSlug(target);
-                }}
-              >
-                Active
-              </button>
-              <button
-                type="button"
-                className="seg__btn"
-                role="tab"
-                aria-selected={effectiveArchiveMode}
-                onClick={() => {
-                  if (effectiveArchiveMode) return;
-                  setArchiveMode(true);
-                  const target = pastBoards[0]?.slug;
-                  if (target) selectBoardSlug(target);
-                }}
-              >
-                Previous
-              </button>
-            </div>
-          )}
-          <div
-            className="seg"
-            data-lb-tabs
-            role="tablist"
-            aria-label="Choose leaderboard"
-            hidden={!showBoardTabs}
-          >
-            {showBoardTabs &&
-              switcherBoards.map((b) => {
-                const selected = b.slug === activeSlug;
-                const label = b.title || boardCadence(b);
-                return (
-                  <button
-                    key={b.slug}
-                    type="button"
-                    className="seg__btn"
-                    role="tab"
-                    id={`lb-tab-${b.slug}`}
-                    aria-selected={selected}
-                    data-lb-tab={b.slug}
-                    onClick={() => selectBoardSlug(b.slug)}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-          </div>
-          {!collapse && !zeusTheme && (
+        {!collapse && !zeusTheme && (
+          <div className="lb__controls">
             <a
               className="btn btn--emerald btn--sm"
               data-lb-partner-cta
@@ -1207,8 +1094,8 @@ export function LeaderboardShell({
             >
               Join <span data-lb-partner-label>{partnerCtaLabel}</span>
             </a>
-          )}
-        </div>
+          </div>
+        )}
       </header>
 
       <div className="lb__stage" data-lb-podium>

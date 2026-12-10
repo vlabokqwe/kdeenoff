@@ -110,15 +110,14 @@ export function buildPublicBoardPlayers(
     return clean;
   });
 
-  const cap = Number(opts.autoHiddenAboveRank);
+  const rawCap = Number(opts.autoHiddenAboveRank);
+  const hasCap = Number.isFinite(rawCap) && Math.floor(rawCap) > 0;
+  const floorCap = hasCap ? Math.min(Math.floor(rawCap), 500) : 0;
   const maxPaidRank = [...map.entries()].reduce(
     (maxR, [r, entry]) => (entry.prize_cents > 0 && !entry.hidden ? Math.max(maxR, r) : maxR),
     0,
   );
-  const fillLimit =
-    Number.isFinite(cap) && cap > 0
-      ? Math.min(Math.floor(cap), maxPaidRank)
-      : maxPaidRank;
+  const fillLimit = hasCap ? floorCap : maxPaidRank;
 
   if (fillLimit <= 0) return merged;
 
@@ -142,15 +141,15 @@ export function buildPublicBoardPlayers(
       continue;
     }
     const spot = map.get(rank);
-    if (!spot || spot.prize_cents <= 0) continue;
-    const { hidden } = effectiveSpotHidden(rank, spot.hidden, cap);
+    if (!hasCap && (!spot || spot.prize_cents <= 0)) continue;
+    const { hidden } = effectiveSpotHidden(rank, spot?.hidden ?? false, rawCap);
     if (hidden) continue;
     rows.push({
       rank,
       username: "\u2014",
       display_name: "\u2014",
       wagered_cents: 0,
-      prize_cents: spot.prize_cents,
+      prize_cents: spot ? spot.prize_cents : 0,
       avatar_url: null,
       empty_spot: 1,
     });

@@ -6424,7 +6424,7 @@ button.mode {
 
 .lb-dash__card {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 8px 10px;
   min-height: 0;
@@ -6555,23 +6555,6 @@ button.mode {
 .lb-dash__card:hover .lb-dash__go {
   background: var(--ink-blue);
   filter: brightness(1.12);
-}
-
-.lb-dash__ended {
-  justify-self: center;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, .16);
-  color: rgba(255, 255, 255, .88);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  line-height: 1.2;
-}
-
-.lb-dash__card:only-child .lb-dash__ended {
-  align-self: flex-start;
 }
 
 /* The collapsed chat tab sits on the right edge and covers the countdown ring. */
@@ -23448,11 +23431,13 @@ body:not(.chat-open) .kick-chat__show.is-chat-in:active img {
 
 .site--home .partner-card[data-partner="empiredrop"] .partner-card__copy {
   z-index: 4;
-  gap: 16px;
+  gap: 20px;
+  width: 100%;
   max-width: 600px;
 }
 
 .site--home .partner-card[data-partner="empiredrop"] .partner-card__name {
+  width: 100%;
   color: #ffffff;
   font-size: 0;
   line-height: 0;
@@ -23463,13 +23448,14 @@ body:not(.chat-open) .kick-chat__show.is-chat-in:active img {
 
 .site--home .partner-card[data-partner="empiredrop"] .partner-card__name img {
   display: block;
-  width: min(100%, 336px);
+  width: min(100%, 440px);
   height: auto;
   filter: drop-shadow(0 12px 20px rgba(6, 5, 9, 0.72));
 }
 
 .site--home .partner-card[data-partner="empiredrop"] .partner-card__logo-skel {
-  width: min(100%, 336px);
+  width: min(100%, 440px);
+  height: auto;
   aspect-ratio: 172 / 32;
 }
 
@@ -23597,8 +23583,14 @@ body:not(.chat-open) .kick-chat__show.is-chat-in:active img {
         transparent 68%);
   }
 
-  .site--home .partner-card[data-partner="empiredrop"] .partner-card__name img {
-    width: min(100%, 256px);
+  .site--home .partner-card[data-partner="empiredrop"] .partner-card__copy {
+    justify-items: start;
+    max-width: none;
+  }
+
+  .site--home .partner-card[data-partner="empiredrop"] .partner-card__name img,
+  .site--home .partner-card[data-partner="empiredrop"] .partner-card__logo-skel {
+    width: min(100%, 310px);
   }
 
   .site--home .partner-card[data-partner="empiredrop"] .partner-card__actions {

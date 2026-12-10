@@ -18,6 +18,7 @@ import {
 } from "./lb-avatar";
 import {
   buildPublicBoardPlayers,
+  effectiveSpotHidden,
   isPlayerSpotVisible,
   loadSpotPrizes,
   spotMap,
@@ -146,7 +147,9 @@ export class LeaderboardsService {
     const spots = await loadSpotPrizes(this.db, Number(boardRs.id));
     const spotsM = spotMap(spots);
     const publicSpots = spots
-      .filter((s) => !Number(s.hidden))
+      .filter(
+        (s) => !effectiveSpotHidden(s.rank, s.hidden, boardRs.auto_hidden_above_rank).hidden,
+      )
       .map((s) => ({
         rank: Number(s.rank),
         prize_cents: Math.max(0, Math.floor(Number(s.prize_cents) || 0)),

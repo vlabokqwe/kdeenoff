@@ -340,8 +340,6 @@ function DashBoardList({ index }: { index: number }) {
     return () => video.removeEventListener("loadeddata", start);
   }, []);
 
-  const now = Date.now();
-
   return (
     <section
       ref={dashFocus.ref}
@@ -377,12 +375,11 @@ function DashBoardList({ index }: { index: number }) {
         ) : (
           visibleBoards.map((board, idx) => {
             const end = Number(board.ends_at) || 0;
-            const ended = !(end - now > 0);
 
             return (
               <Link
                 key={board.slug}
-                className={`lb-dash__card${ended ? " is-ended" : ""}`}
+                className="lb-dash__card"
                 data-partner={partnerTheme(board.partner)}
                 to={boardHref(board.slug)}
                 data-ends={end}
@@ -397,7 +394,6 @@ function DashBoardList({ index }: { index: number }) {
                   </span>
                   <span className="lb-dash__go">View board</span>
                 </span>
-                {ended && <span className="lb-dash__ended">Ended</span>}
               </Link>
             );
           })
@@ -521,8 +517,8 @@ function PartnerCard({ partner, index }: { partner: Partner; index: number }) {
                 className={!logoImg.ready ? "is-media-pending" : undefined}
                 src={partner.logo}
                 alt={partner.name}
-                width={partner.id === "empiredrop" ? 344 : 1400}
-                height={partner.id === "empiredrop" ? 64 : 967}
+                width={partner.id === "empiredrop" ? 440 : 1400}
+                height={partner.id === "empiredrop" ? 82 : 967}
                 onLoad={logoImg.onLoad}
                 onError={logoImg.onError}
               />
@@ -959,7 +955,6 @@ export function HomePage() {
             </div>
             <LeaderboardShell
               slug=""
-              switcher
               collapse
               homeOnly
               heading="h2"

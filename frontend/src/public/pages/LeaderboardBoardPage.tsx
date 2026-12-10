@@ -58,7 +58,6 @@ export function LeaderboardBoardPage() {
       )}
       <LeaderboardShell
         slug={cleanSlug}
-        switcher
         heading="h1"
         plain
         podiumArt
