@@ -20,6 +20,7 @@ import { AppConfig } from "../backend/src/config/app-config";
 import { DevAccountService } from "../backend/src/dev-account/dev-account.service";
 import { KickService } from "../backend/src/kick/kick.service";
 import { LeaderboardsService } from "../backend/src/leaderboards/leaderboards.service";
+import { PartnerSyncService } from "../backend/src/partner-sync/partner-sync.service";
 import { RafflesService } from "../backend/src/raffles/raffles.service";
 import { SessionService } from "../backend/src/session/session.service";
 import { WagerGrowthService } from "../backend/src/wager-growth/wager-growth.service";
@@ -99,12 +100,13 @@ function buildServices(env: WorkerEnv) {
   const session = new SessionService(db);
   const access = new AccessService(config, session);
   const wagerGrowth = new WagerGrowthService(db, audit);
+  const partnerSync = new PartnerSyncService(db, audit);
   const leaderboards = new LeaderboardsService(db);
   const raffles = new RafflesService(db, session, access, audit);
   const kick = new KickService(config, access, db, session);
   const account = new AccountService(config, access, db, session);
   const devAccount = new DevAccountService(config, access, db, session);
-  const admin = new AdminService(db, audit, wagerGrowth, raffles);
+  const admin = new AdminService(db, audit, wagerGrowth, raffles, partnerSync);
 
   return {
     config,
@@ -113,6 +115,7 @@ function buildServices(env: WorkerEnv) {
     session,
     access,
     wagerGrowth,
+    partnerSync,
     leaderboards,
     raffles,
     kick,

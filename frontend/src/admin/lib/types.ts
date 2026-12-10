@@ -25,6 +25,17 @@ export interface Board {
   auto_wager_growth_enabled?: number | null;
   auto_wager_growth_pct?: number | null;
   auto_wager_growth_interval_ms?: number | null;
+  api_provider?: string | null;
+  api_sync_enabled?: number | null;
+  api_public_key?: string | null;
+  api_has_private_key?: number | null;
+  api_private_key_masked?: string | null;
+  api_race_slug?: string | null;
+  api_resolved_race_slug?: string | null;
+  api_sync_prizes?: number | null;
+  api_sync_dates?: number | null;
+  api_last_sync_at?: number | null;
+  api_last_sync_error?: string | null;
 }
 
 export interface Player {

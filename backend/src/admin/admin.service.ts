@@ -40,6 +40,8 @@ import {
   upsertSpotHidden,
   upsertSpotPrize,
 } from "../leaderboards/lb-spot-prizes";
+import { PartnerSyncService } from "../partner-sync/partner-sync.service";
+import { sanitizeAdminBoard } from "../partner-sync/partner-sync.types";
 import { RafflesService } from "../raffles/raffles.service";
 import { normalizeUserRole, type UserRole } from "../session/session.service";
 import { WagerGrowthService } from "../wager-growth/wager-growth.service";
@@ -100,6 +102,7 @@ export class AdminService {
     private readonly audit: AuditService,
     private readonly wagerGrowth: WagerGrowthService,
     private readonly raffles: RafflesService,
+    private readonly partnerSync: PartnerSyncService,
   ) { }
 
   async handleAdmin(req: Request, actor: Actor): Promise<HttpResult> {
@@ -268,7 +271,36 @@ export class AdminService {
          FROM leaderboards l
          ORDER BY l.archived ASC, l.sort_order ASC, l.ends_at DESC`,
       );
-      return jsonResponse({ boards });
+      return jsonResponse({ boards: boards.map((b) => sanitizeAdminBoard(b)) });
+    }
+
+    if (segs.length === 1 && segs[0] === "api-providers" && m === "GET") {
+      return jsonResponse({ providers: this.partnerSync.listProviders() });
+    }
+
+    if (segs.length === 1 && segs[0] === "api-test" && m === "POST") {
+      const body = await readBody(req);
+      if (!body) return badRequest("Invalid payload");
+      const providerId = asTrimmed(body.provider || body.api_provider).toLowerCase();
+      if (!providerId) return badRequest("Partner API provider is required");
+
+      const publicKey = asTrimmed(body.api_public_key);
+      let privateKey = asTrimmed(body.api_private_key);
+      const boardSlug = asTrimmed(body.board_slug);
+      if (!privateKey && boardSlug) {
+        const stored = await this.db.first<{ api_private_key: string }>(
+          `SELECT api_private_key FROM leaderboards WHERE slug = ?`,
+          boardSlug,
+        );
+        privateKey = asTrimmed(stored?.api_private_key);
+      }
+
+      try {
+        const result = await this.partnerSync.testConnection(providerId, publicKey, privateKey);
+        return jsonResponse(result);
+      } catch (err) {
+        return badRequest((err as Error).message);
+      }
     }
 
     if (segs.length === 0 && m === "POST") {
@@ -342,12 +374,34 @@ export class AdminService {
       const isDemo = body.is_demo !== undefined ? (asBool(body.is_demo) ? 1 : 0) : 0;
       const autoRank =
         body.auto_rank_by_wagered !== undefined ? (asBool(body.auto_rank_by_wagered) ? 1 : 0) : 1;
-      const growthEnabled =
-        body.auto_wager_growth_enabled !== undefined
-          ? asBool(body.auto_wager_growth_enabled)
+      const apiProvider = asTrimmed(body.api_provider).toLowerCase().slice(0, 40);
+      if (apiProvider && !this.partnerSync.getProvider(apiProvider)) {
+        return badRequest(`Unsupported partner API provider: "${apiProvider}"`);
+      }
+      const apiSyncEnabled =
+        apiProvider && body.api_sync_enabled !== undefined
+          ? asBool(body.api_sync_enabled)
             ? 1
             : 0
-          : 0;
+          : apiProvider
+            ? 1
+            : 0;
+      const apiPublicKey = asTrimmed(body.api_public_key).slice(0, 256);
+      const apiPrivateKey = asTrimmed(body.api_private_key).slice(0, 256);
+      const apiRaceSlug = asTrimmed(body.api_race_slug).slice(0, 120);
+      const apiSyncPrizes =
+        body.api_sync_prizes !== undefined ? (asBool(body.api_sync_prizes) ? 1 : 0) : 1;
+      const apiSyncDates =
+        body.api_sync_dates !== undefined ? (asBool(body.api_sync_dates) ? 1 : 0) : 1;
+
+      const growthEnabled =
+        apiProvider && apiSyncEnabled
+          ? 0
+          : body.auto_wager_growth_enabled !== undefined
+            ? asBool(body.auto_wager_growth_enabled)
+              ? 1
+              : 0
+            : 0;
       const growthPct =
         body.auto_wager_growth_pct !== undefined
           ? clampWagerGrowthPct(Number(body.auto_wager_growth_pct))
@@ -384,8 +438,10 @@ export class AdminService {
               auto_rank_by_wagered, auto_wager_growth_enabled, auto_wager_growth_pct,
               auto_wager_growth_interval_ms, auto_hidden_above_rank,
               badge, promo_code, sort_order, show_in_drawer, show_on_home, is_demo,
+              api_provider, api_sync_enabled, api_public_key, api_private_key,
+              api_race_slug, api_sync_prizes, api_sync_dates,
               created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             slug,
             title,
             subtitle,
@@ -407,6 +463,13 @@ export class AdminService {
             showInDrawer,
             showOnHome,
             isDemo,
+            apiProvider,
+            apiSyncEnabled,
+            apiPublicKey,
+            apiPrivateKey,
+            apiRaceSlug,
+            apiSyncPrizes,
+            apiSyncDates,
             now,
             now,
           ),
@@ -426,12 +489,25 @@ export class AdminService {
 
         const results = await this.db.batch(stmts);
         const newId = results[0]?.lastRowId ?? 0;
+        let initialSync: { ok: boolean; message: string; error?: string } | null = null;
+        if (apiProvider && apiSyncEnabled && apiPublicKey && apiPrivateKey && Number(newId) > 0) {
+          try {
+            const syncRes = await this.partnerSync.syncBoardById(Number(newId), {
+              force: true,
+              actor,
+            });
+            initialSync = { ok: true, message: syncRes.message };
+          } catch (syncErr) {
+            initialSync = { ok: false, message: (syncErr as Error).message, error: (syncErr as Error).message };
+          }
+        }
         await this.audit.audit(actor, "lb.create", slug, {
           title,
           id: newId,
           spots: initialSpots.size,
+          apiProvider: apiProvider || null,
         });
-        return jsonResponse({ ok: true, slug, id: newId });
+        return jsonResponse({ ok: true, slug, id: newId, sync: initialSync });
       } catch (e) {
         return badRequest(`Failed to create leaderboard: ${(e as Error).message}`);
       }
@@ -458,7 +534,7 @@ export class AdminService {
       const spots = await loadSpotPrizes(this.db, boardId);
 
       return jsonResponse({
-        board,
+        board: sanitizeAdminBoard(board),
         players,
         spots,
       });
@@ -587,6 +663,65 @@ export class AdminService {
             ? 1
             : 0
           : board.is_demo ?? 0;
+
+      const nextApiProvider =
+        body.api_provider !== undefined && body.api_provider !== null
+          ? asTrimmed(body.api_provider).toLowerCase().slice(0, 40)
+          : String(board.api_provider ?? "").trim().toLowerCase();
+      if (nextApiProvider && !this.partnerSync.getProvider(nextApiProvider)) {
+        return badRequest(`Unsupported partner API provider: "${nextApiProvider}"`);
+      }
+      const nextApiSyncEnabled =
+        nextApiProvider === ""
+          ? 0
+          : body.api_sync_enabled !== undefined && body.api_sync_enabled !== null
+            ? asBool(body.api_sync_enabled)
+              ? 1
+              : 0
+            : Number(board.api_sync_enabled ?? 0)
+              ? 1
+              : 0;
+      const nextApiPublicKey =
+        body.api_public_key !== undefined && body.api_public_key !== null
+          ? asTrimmed(body.api_public_key).slice(0, 256)
+          : String(board.api_public_key ?? "");
+      const incomingPrivKey =
+        body.api_private_key !== undefined && body.api_private_key !== null
+          ? asTrimmed(body.api_private_key).slice(0, 256)
+          : "";
+      const clearPrivKey = asBool(body.clear_api_private_key) === true;
+      const nextApiPrivateKey = clearPrivKey
+        ? ""
+        : incomingPrivKey
+          ? incomingPrivKey
+          : String(board.api_private_key ?? "");
+      const nextApiRaceSlug =
+        body.api_race_slug !== undefined && body.api_race_slug !== null
+          ? asTrimmed(body.api_race_slug).slice(0, 120)
+          : String(board.api_race_slug ?? "");
+      const nextApiSyncPrizes =
+        body.api_sync_prizes !== undefined && body.api_sync_prizes !== null
+          ? asBool(body.api_sync_prizes)
+            ? 1
+            : 0
+          : board.api_sync_prizes ?? 1;
+      const nextApiSyncDates =
+        body.api_sync_dates !== undefined && body.api_sync_dates !== null
+          ? asBool(body.api_sync_dates)
+            ? 1
+            : 0
+          : board.api_sync_dates ?? 1;
+
+      const apiIdentityChanged =
+        nextApiProvider !== String(board.api_provider ?? "").trim().toLowerCase() ||
+        nextApiPublicKey !== String(board.api_public_key ?? "") ||
+        nextApiRaceSlug !== String(board.api_race_slug ?? "");
+      const nextApiResolvedSlug = apiIdentityChanged
+        ? ""
+        : String(board.api_resolved_race_slug ?? "");
+      const nextApiCacheUntil = apiIdentityChanged ? null : (board.api_cache_until ?? null);
+      const effectiveGrowthEnabled =
+        nextApiSyncEnabled === 1 && nextApiProvider !== "" ? 0 : growthEnabled;
       const now = Date.now();
 
       await this.db.run(
@@ -596,7 +731,9 @@ export class AdminService {
           auto_wager_growth_enabled = ?, auto_wager_growth_pct = ?,
           auto_wager_growth_interval_ms = ?, auto_hidden_above_rank = ?, hidden = ?,
           badge = ?, promo_code = ?, sort_order = ?, show_in_drawer = ?, show_on_home = ?,
-          is_demo = ?, updated_at = ?
+          is_demo = ?, api_provider = ?, api_sync_enabled = ?, api_public_key = ?,
+          api_private_key = ?, api_race_slug = ?, api_resolved_race_slug = ?,
+          api_sync_prizes = ?, api_sync_dates = ?, api_cache_until = ?, updated_at = ?
          WHERE id = ?`,
         updatedSlug,
         title,
@@ -608,7 +745,7 @@ export class AdminService {
         partnerUrl,
         avatarStyle,
         autoRank,
-        growthEnabled,
+        effectiveGrowthEnabled,
         growthPct,
         growthInterval,
         autoHidden,
@@ -619,6 +756,15 @@ export class AdminService {
         showInDrawer,
         showOnHome,
         isDemo,
+        nextApiProvider,
+        nextApiSyncEnabled,
+        nextApiPublicKey,
+        nextApiPrivateKey,
+        nextApiRaceSlug,
+        nextApiResolvedSlug,
+        nextApiSyncPrizes,
+        nextApiSyncDates,
+        nextApiCacheUntil,
         now,
         boardId,
       );
@@ -626,6 +772,8 @@ export class AdminService {
       await this.audit.audit(actor, "lb.update", updatedSlug, {
         title,
         prizePoolCents,
+        apiProvider: nextApiProvider || null,
+        apiSyncEnabled: Boolean(nextApiSyncEnabled),
         ...(updatedSlug !== slug ? { previousSlug: slug } : {}),
       });
       return jsonResponse({ ok: true, slug: updatedSlug });
@@ -668,8 +816,10 @@ export class AdminService {
             auto_rank_by_wagered, auto_wager_growth_enabled, auto_wager_growth_pct,
             auto_wager_growth_interval_ms, auto_hidden_above_rank,
             badge, promo_code, sort_order, show_in_drawer, show_on_home, is_demo,
+            api_provider, api_sync_enabled, api_public_key, api_private_key,
+            api_race_slug, api_sync_prizes, api_sync_dates,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, '', ?, ?, ?, ?)`,
           nextSlug,
           nextTitle,
           board.subtitle ?? null,
@@ -690,6 +840,11 @@ export class AdminService {
           Number(board.sort_order) || 0,
           board.show_in_drawer !== undefined ? (Number(board.show_in_drawer) ? 1 : 0) : 1,
           board.show_on_home !== undefined ? (Number(board.show_on_home) ? 1 : 0) : 1,
+          String(board.api_provider || ""),
+          String(board.api_public_key || ""),
+          String(board.api_private_key || ""),
+          board.api_sync_prizes !== undefined ? (Number(board.api_sync_prizes) ? 1 : 0) : 1,
+          board.api_sync_dates !== undefined ? (Number(board.api_sync_dates) ? 1 : 0) : 1,
           now,
           now,
         ),
@@ -731,6 +886,15 @@ export class AdminService {
       );
       await this.audit.audit(actor, "lb.unarchive", slug, {});
       return jsonResponse({ ok: true });
+    }
+
+    if (segs.length === 2 && segs[1] === "sync" && m === "POST") {
+      try {
+        const result = await this.partnerSync.syncBoardById(boardId, { force: true, actor });
+        return jsonResponse(result);
+      } catch (err) {
+        return badRequest((err as Error).message);
+      }
     }
 
     if (segs[1] === "players") {

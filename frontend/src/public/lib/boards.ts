@@ -114,6 +114,9 @@ export function partnerLabel(partner: unknown): string {
   if (!key || key === "stake" || key === "500" || key === "500casino") {
     return "500 Casino";
   }
+  if (key === "empiredrop") {
+    return "EmpireDrop";
+  }
   return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 

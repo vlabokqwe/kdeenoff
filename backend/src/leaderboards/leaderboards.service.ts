@@ -38,14 +38,20 @@ function resolveAvatarUrl(player: Row, board: Row): string {
   const style = String(board.avatar_style || "kdeenoff").trim().toLowerCase();
   if (style === "none") return "";
   const custom = player.avatar_url ? String(player.avatar_url).trim() : "";
-  if (custom && !custom.includes("dicebear.com")) {
+  if (style === "partner") {
+    if (custom && !custom.includes("dicebear.com")) {
+      return custom;
+    }
+  } else if (custom && !custom.includes("dicebear.com") && !custom.includes("cdn.empiredrop.com")) {
     return custom;
   }
-  const rawIdentity = normalizeKickHandle(
-    player.username || player.avatar_sid || player.id || "player",
-  );
+  const rawName = String(player.username || "").trim();
+  const seedSource = rawName.includes("*")
+    ? player.avatar_sid || rawName || player.id || "player"
+    : rawName || player.avatar_sid || player.id || "player";
+  const rawIdentity = normalizeKickHandle(seedSource);
   const opaqueSeed = sha256Hex(`lb-avatar-v1:${rawIdentity}`).slice(0, 16);
-  return buildLeaderboardAvatarUrl(opaqueSeed, style);
+  return buildLeaderboardAvatarUrl(opaqueSeed, style === "partner" ? "kdeenoff" : style);
 }
 
 @Injectable()

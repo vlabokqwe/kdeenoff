@@ -10,6 +10,7 @@ import { DevAccountModule } from "./dev-account/dev-account.module";
 import { FrontendModule } from "./frontend/frontend.module";
 import { KickModule } from "./kick/kick.module";
 import { LeaderboardsModule } from "./leaderboards/leaderboards.module";
+import { PartnerSyncModule } from "./partner-sync/partner-sync.module";
 import { RafflesModule } from "./raffles/raffles.module";
 import { SessionModule } from "./session/session.module";
 import { WagerGrowthModule } from "./wager-growth/wager-growth.module";
@@ -21,6 +22,7 @@ import { WagerGrowthModule } from "./wager-growth/wager-growth.module";
     AuditModule,
     AccessModule,
     SessionModule,
+    PartnerSyncModule,
     WagerGrowthModule,
     LeaderboardsModule,
     RafflesModule,

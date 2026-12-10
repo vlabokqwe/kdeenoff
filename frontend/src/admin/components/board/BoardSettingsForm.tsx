@@ -9,7 +9,7 @@ interface BoardSettingsFormProps {
 
 function normalizeAvatarStyle(raw?: string | null): string {
   const v = (raw || "").trim().toLowerCase();
-  if (v === "none" || v === "kdeenoff-camo") return v;
+  if (v === "none" || v === "kdeenoff-camo" || v === "partner") return v;
   if (v === "kdeenoff-luxe" || v === "olympus-gold") return "kdeenoff-luxe";
   return "kdeenoff";
 }
@@ -39,6 +39,17 @@ function defaultsFor(board: Board | null) {
       growth: false,
       pct: "3",
       hours: "12",
+      apiProvider: "",
+      apiSyncEnabled: false,
+      apiPublicKey: "",
+      apiHasPrivateKey: false,
+      apiPrivateKeyMasked: "",
+      apiRaceSlug: "",
+      apiResolvedRaceSlug: "",
+      apiSyncPrizes: true,
+      apiSyncDates: true,
+      apiLastSyncAt: null as number | null,
+      apiLastSyncError: "",
     };
   }
   return {
@@ -63,6 +74,17 @@ function defaultsFor(board: Board | null) {
     growth: board.auto_wager_growth_enabled === 1,
     pct: String(board.auto_wager_growth_pct || 3),
     hours: String((board.auto_wager_growth_interval_ms || 43200000) / 3600000),
+    apiProvider: board.api_provider || "",
+    apiSyncEnabled: board.api_sync_enabled === 1,
+    apiPublicKey: board.api_public_key || "",
+    apiHasPrivateKey: board.api_has_private_key === 1,
+    apiPrivateKeyMasked: board.api_private_key_masked || "",
+    apiRaceSlug: board.api_race_slug || "",
+    apiResolvedRaceSlug: board.api_resolved_race_slug || "",
+    apiSyncPrizes: board.api_sync_prizes !== 0,
+    apiSyncDates: board.api_sync_dates !== 0,
+    apiLastSyncAt: board.api_last_sync_at ?? null,
+    apiLastSyncError: board.api_last_sync_error || "",
   };
 }
 
@@ -156,6 +178,7 @@ export function BoardSettingsForm({ board, formRef }: BoardSettingsFormProps) {
             <option value="kdeenoff">KDeenOff Monkey Drops (auto)</option>
             <option value="kdeenoff-camo">KDeenOff Street Camo &amp; Patch</option>
             <option value="kdeenoff-luxe">KDeenOff Luxe Metals &amp; Stone</option>
+            <option value="partner">Partner / Casino Avatars</option>
             <option value="none">No avatars</option>
           </select>
         </div>
@@ -203,6 +226,86 @@ export function BoardSettingsForm({ board, formRef }: BoardSettingsFormProps) {
             <strong>Auto-sort by wager</strong>
           </label>
         </div>
+      </div>
+
+      <div className="admin-card">
+        <div className="admin-card__head">
+          <strong>Partner API sync</strong>{" "}
+          <label>
+            <input type="checkbox" name="api_sync_enabled" value="1" defaultChecked={d.apiSyncEnabled} />{" "}
+            <span>Enable automatic sync (every 5m)</span>
+          </label>
+        </div>
+        <div className="admin-form-grid">
+          <div className="admin-form-group">
+            <label className="admin-form-label">API provider</label>
+            <select name="api_provider" className="admin-select" defaultValue={d.apiProvider}>
+              <option value="">Manual / CSV (Off)</option>
+              <option value="empiredrop">EmpireDrop (empiredrop.com)</option>
+            </select>
+          </div>
+          <div className="admin-form-group">
+            <label className="admin-form-label">Race slug (optional, blank = auto)</label>
+            <input
+              type="text"
+              name="api_race_slug"
+              className="admin-input"
+              placeholder="auto-detect active race"
+              defaultValue={d.apiRaceSlug}
+            />
+          </div>
+          <div className="admin-form-group">
+            <label className="admin-form-label">Public key (pk_prod_...)</label>
+            <input
+              type="text"
+              name="api_public_key"
+              className="admin-input"
+              placeholder="pk_prod_..."
+              defaultValue={d.apiPublicKey}
+            />
+          </div>
+          <div className="admin-form-group">
+            <label className="admin-form-label">Secret key (sk_prod_...)</label>
+            <input
+              type="password"
+              name="api_private_key"
+              className="admin-input"
+              placeholder={
+                d.apiHasPrivateKey
+                  ? `Saved (${d.apiPrivateKeyMasked}) — leave blank to keep`
+                  : "sk_prod_..."
+              }
+              defaultValue=""
+            />
+          </div>
+        </div>
+        <div className="admin-form-grid">
+          <div className="admin-form-group">
+            <label>
+              <input type="checkbox" name="api_sync_prizes" value="1" defaultChecked={d.apiSyncPrizes} />{" "}
+              <strong>Sync prize pool &amp; spot prizes from API</strong>
+            </label>
+          </div>
+          <div className="admin-form-group">
+            <label>
+              <input type="checkbox" name="api_sync_dates" value="1" defaultChecked={d.apiSyncDates} />{" "}
+              <strong>Sync start &amp; end dates from API</strong>
+            </label>
+          </div>
+          <div className="admin-form-group">
+            <label>
+              <input type="checkbox" name="clear_api_private_key" value="1" />{" "}
+              <strong>Clear saved secret key</strong>
+            </label>
+          </div>
+        </div>
+        {(d.apiLastSyncAt || d.apiLastSyncError || d.apiResolvedRaceSlug) && (
+          <p className="admin-muted">
+            {d.apiResolvedRaceSlug ? `Resolved race: ${d.apiResolvedRaceSlug} · ` : ""}
+            {d.apiLastSyncAt ? `Last sync: ${new Date(d.apiLastSyncAt).toLocaleString()} · ` : ""}
+            {d.apiLastSyncError ? `Error: ${d.apiLastSyncError}` : d.apiLastSyncAt ? "Status: OK" : ""}
+          </p>
+        )}
       </div>
 
       <div className="admin-card">

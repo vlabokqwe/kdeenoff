@@ -27,6 +27,47 @@ export interface AdminBoard {
   show_in_drawer?: number | null;
   show_on_home?: number | null;
   is_demo?: number | null;
+  api_provider?: string | null;
+  api_sync_enabled?: number | null;
+  api_public_key?: string | null;
+  api_has_private_key?: number | null;
+  api_private_key_masked?: string | null;
+  api_race_slug?: string | null;
+  api_resolved_race_slug?: string | null;
+  api_sync_prizes?: number | null;
+  api_sync_dates?: number | null;
+  api_last_sync_at?: number | null;
+  api_last_sync_error?: string | null;
+  api_cache_until?: number | null;
+}
+
+export interface PartnerProviderMeta {
+  id: string;
+  name: string;
+  website: string;
+  defaultPartnerKey: string;
+  defaultSignupUrl: string;
+  requiresPublicKey: boolean;
+  requiresPrivateKey: boolean;
+  publicKeyLabel: string;
+  publicKeyPlaceholder: string;
+  privateKeyLabel: string;
+  privateKeyPlaceholder: string;
+  supportsRaceList: boolean;
+  raceSlugLabel: string;
+  raceSlugHint: string;
+}
+
+export interface PartnerRaceSummary {
+  slug: string;
+  name: string;
+  type: string;
+  engine: string;
+  currency: string;
+  startsAt: number | null;
+  endsAt: number | null;
+  totalPrizesCents: number;
+  isActive: boolean;
 }
 
 export interface AdminPlayer {

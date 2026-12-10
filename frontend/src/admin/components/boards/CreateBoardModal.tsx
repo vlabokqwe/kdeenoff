@@ -61,6 +61,7 @@ function CreateBoardForm({ onClose }: { onClose: () => void }) {
   const [slugTouched, setSlugTouched] = useState(false);
   const [startsDefault] = useState(() => localISO(Date.now()));
   const [endsDefault] = useState(() => localISO(Date.now() + 30 * DAY_MS));
+  const [apiProvider, setApiProvider] = useState("");
 
   const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -88,6 +89,11 @@ function CreateBoardForm({ onClose }: { onClose: () => void }) {
       show_on_home: fd.get("show_on_home") === "1",
       hidden: fd.get("hidden") === "1",
       is_demo: fd.get("is_demo") === "1",
+      api_provider: String(fd.get("api_provider") || "").trim(),
+      api_sync_enabled: Boolean(String(fd.get("api_provider") || "").trim()),
+      api_public_key: String(fd.get("api_public_key") || "").trim(),
+      api_private_key: String(fd.get("api_private_key") || "").trim(),
+      api_race_slug: String(fd.get("api_race_slug") || "").trim(),
       spots,
     };
 
@@ -215,6 +221,7 @@ function CreateBoardForm({ onClose }: { onClose: () => void }) {
               <option value="kdeenoff">KDeenOff Monkey Drops (auto)</option>
               <option value="kdeenoff-camo">KDeenOff Street Camo &amp; Patch</option>
               <option value="kdeenoff-luxe">KDeenOff Luxe Metals &amp; Stone</option>
+              <option value="partner">Partner / Casino Avatars</option>
               <option value="none">No avatars</option>
             </select>
           </div>
@@ -240,6 +247,45 @@ function CreateBoardForm({ onClose }: { onClose: () => void }) {
             </label>
           </div>
         </div>
+
+        <div className="admin-form-grid">
+          <div className="admin-form-group">
+            <label className="admin-form-label">Data source / Partner API</label>
+            <select
+              name="api_provider"
+              className="admin-select"
+              value={apiProvider}
+              onChange={(e) => setApiProvider(e.target.value)}
+            >
+              <option value="">Manual / CSV (No API)</option>
+              <option value="empiredrop">EmpireDrop (empiredrop.com)</option>
+            </select>
+          </div>
+          {apiProvider ? (
+            <div className="admin-form-group">
+              <label className="admin-form-label">EmpireDrop race slug (optional)</label>
+              <input
+                type="text"
+                name="api_race_slug"
+                className="admin-input"
+                placeholder="Blank = auto-detect active race"
+              />
+            </div>
+          ) : null}
+        </div>
+
+        {apiProvider ? (
+          <div className="admin-form-grid">
+            <div className="admin-form-group">
+              <label className="admin-form-label">Public key (pk_prod_...)</label>
+              <input type="text" name="api_public_key" className="admin-input" placeholder="pk_prod_..." />
+            </div>
+            <div className="admin-form-group">
+              <label className="admin-form-label">Secret key (sk_prod_...)</label>
+              <input type="password" name="api_private_key" className="admin-input" placeholder="sk_prod_..." />
+            </div>
+          </div>
+        ) : null}
       </div>
       <div className="admin-modal__footer">
         <ModalCloseButton onClose={onClose} />{" "}

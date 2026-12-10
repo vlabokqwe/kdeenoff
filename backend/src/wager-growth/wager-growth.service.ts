@@ -154,6 +154,7 @@ export class WagerGrowthService {
               auto_rank_by_wagered
        FROM leaderboards
        WHERE auto_wager_growth_enabled = 1
+         AND (api_sync_enabled = 0 OR api_provider = '')
          AND archived = 0
          AND hidden = 0
          AND starts_at <= ?

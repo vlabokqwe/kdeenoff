@@ -49,6 +49,7 @@ function BoardEditorPage({ slug }: { slug: string }) {
     const endsAt = fromLocalISO(fd.get("ends_at_local"));
     const checked = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.checked;
     const rawNewSlug = String(fd.get("new_slug") || "").trim();
+    const rawPriv = String(fd.get("api_private_key") || "").trim();
     const payload = {
       title: fd.get("title"),
       new_slug: rawNewSlug && rawNewSlug !== slug ? rawNewSlug : undefined,
@@ -71,6 +72,14 @@ function BoardEditorPage({ slug }: { slug: string }) {
       auto_wager_growth_enabled: checked("auto_wager_growth_enabled") ? 1 : 0,
       auto_wager_growth_pct: Number(fd.get("auto_wager_growth_pct") || 3),
       auto_wager_growth_interval_ms: Math.round(Number(fd.get("auto_wager_growth_hours") || 12) * 3600000),
+      api_provider: String(fd.get("api_provider") || "").trim(),
+      api_sync_enabled: checked("api_sync_enabled") ? 1 : 0,
+      api_public_key: String(fd.get("api_public_key") || "").trim(),
+      api_private_key: rawPriv || undefined,
+      clear_api_private_key: checked("clear_api_private_key") ? 1 : 0,
+      api_race_slug: String(fd.get("api_race_slug") || "").trim(),
+      api_sync_prizes: checked("api_sync_prizes") ? 1 : 0,
+      api_sync_dates: checked("api_sync_dates") ? 1 : 0,
     };
 
     try {
@@ -138,6 +147,18 @@ function BoardEditorPage({ slug }: { slug: string }) {
     }
   };
 
+  const syncApiNow = async () => {
+    try {
+      const res = await api<{ message?: string }>(`/api/admin/leaderboards/${encodeURIComponent(slug)}/sync`, {
+        method: "POST",
+      });
+      showStatus(`${res.message || "API synced"} ✓`);
+      void loadAll();
+    } catch (err) {
+      alert(`API sync failed: ${errorMessage(err)}`);
+    }
+  };
+
   const openSchedule = (player: Player) => {
     if (!board) return;
     scheduleModal.show(buildPlayerSchedule(player, board));
@@ -166,6 +187,13 @@ function BoardEditorPage({ slug }: { slug: string }) {
             <button type="button" className="adm-btn adm-btn--danger" data-btn-delete-board="" onClick={deleteBoard}>
               Delete
             </button>{" "}
+            {board?.api_provider ? (
+              <>
+                <button type="button" className="adm-btn adm-btn--secondary" data-btn-sync-api="" onClick={syncApiNow}>
+                  🔄 Sync API
+                </button>{" "}
+              </>
+            ) : null}
             <button type="button" className="adm-btn adm-btn--secondary" data-btn-apply-growth="" onClick={applyGrowth}>
               ⚡ Apply growth tick
             </button>{" "}

@@ -33,13 +33,36 @@ import {
   downloadTextFile,
   fmtShortDate,
   fromLocalISO,
+  relTime,
   toLocalISO,
   type AdminBoard,
   type AdminBoardDetail,
   type AdminPlayer,
   type AdminSpot,
+  type PartnerProviderMeta,
+  type PartnerRaceSummary,
   type ToastKind,
 } from "./adminTypes";
+
+const FALLBACK_API_PROVIDERS: PartnerProviderMeta[] = [
+  {
+    id: "empiredrop",
+    name: "EmpireDrop",
+    website: "https://empiredrop.com",
+    defaultPartnerKey: "empiredrop",
+    defaultSignupUrl: "https://empiredrop.com/r/KDEENOFF",
+    requiresPublicKey: true,
+    requiresPrivateKey: true,
+    publicKeyLabel: "Public Key (X-Public-Key)",
+    publicKeyPlaceholder: "pk_prod_...",
+    privateKeyLabel: "Secret Key (X-Private-Key)",
+    privateKeyPlaceholder: "sk_prod_...",
+    supportsRaceList: true,
+    raceSlugLabel: "EmpireDrop Race Slug (optional)",
+    raceSlugHint:
+      "Leave blank to auto-track your active EmpireDrop race, or select/enter a specific race slug.",
+  },
+];
 
 type BoardFilter = "all" | "active" | "hidden" | "ended" | "archived";
 type StudioSubTab = "players" | "spots" | "settings";
@@ -93,7 +116,7 @@ function usdInputToCents(raw: string): number {
 
 function normalizeAdminAvatarStyle(raw: string | null | undefined): string {
   const v = String(raw || "").trim().toLowerCase();
-  if (v === "none" || v === "kdeenoff-camo") return v;
+  if (v === "none" || v === "kdeenoff-camo" || v === "partner") return v;
   if (v === "kdeenoff-luxe" || v === "olympus-gold") return "kdeenoff-luxe";
   return "kdeenoff";
 }
@@ -101,17 +124,25 @@ function normalizeAdminAvatarStyle(raw: string | null | undefined): string {
 function playerAvatarPreview(player: AdminPlayer, avatarStyle: string | null | undefined): string {
   const mode = normalizeAdminAvatarStyle(avatarStyle);
   if (mode === "none") return "";
-  if (player.avatar_url && !player.avatar_url.includes("dicebear.com")) {
+  if (mode === "partner") {
+    if (player.avatar_url && !player.avatar_url.includes("dicebear.com")) {
+      return player.avatar_url;
+    }
+  } else if (
+    player.avatar_url &&
+    !player.avatar_url.includes("dicebear.com") &&
+    !player.avatar_url.includes("cdn.empiredrop.com")
+  ) {
     return player.avatar_url;
   }
-  if (!player.is_registered) {
+  if (!player.is_registered && mode !== "partner") {
     return "/api/leaderboards/avatar/neutral.svg?v=zeus1&preset=neutral";
   }
-  const seed = encodeURIComponent(
-    String(player.username || player.avatar_sid || player.id || "player")
-      .trim()
-      .toLowerCase() || "player",
-  );
+  const rawName = String(player.username || "").trim();
+  const seedBase = rawName.includes("*")
+    ? String(player.avatar_sid || rawName || player.id || "player")
+    : String(rawName || player.avatar_sid || player.id || "player");
+  const seed = encodeURIComponent(seedBase.trim().toLowerCase() || "player");
   const query =
     mode === "kdeenoff-luxe"
       ? "?v=ape3&preset=luxe"
@@ -180,6 +211,18 @@ export function LeaderboardsTab({
   const [newIsDemo, setNewIsDemo] = useState(false);
   const [newStartsAt, setNewStartsAt] = useState(() => toLocalISO(Date.now()));
   const [newEndsAt, setNewEndsAt] = useState(() => toLocalISO(Date.now() + 14 * 86400_000));
+  const [newApiProvider, setNewApiProvider] = useState("");
+  const [newApiSyncEnabled, setNewApiSyncEnabled] = useState(true);
+  const [newApiPublicKey, setNewApiPublicKey] = useState("");
+  const [newApiPrivateKey, setNewApiPrivateKey] = useState("");
+  const [newApiRaceSlug, setNewApiRaceSlug] = useState("");
+  const [newApiSyncPrizes, setNewApiSyncPrizes] = useState(true);
+  const [newApiSyncDates, setNewApiSyncDates] = useState(true);
+  const [newApiRaces, setNewApiRaces] = useState<PartnerRaceSummary[]>([]);
+  const [newApiTestMsg, setNewApiTestMsg] = useState<string | null>(null);
+  const [testingNewApi, setTestingNewApi] = useState(false);
+
+  const [apiProviders, setApiProviders] = useState<PartnerProviderMeta[]>(FALLBACK_API_PROVIDERS);
 
   // Race Studio state
   const [studioTab, setStudioTab] = useState<StudioSubTab>("players");
@@ -235,6 +278,17 @@ export function LeaderboardsTab({
   const [cfgGrowthEnabled, setCfgGrowthEnabled] = useState(false);
   const [cfgGrowthPct, setCfgGrowthPct] = useState("3");
   const [cfgGrowthHours, setCfgGrowthHours] = useState("12");
+  const [cfgApiProvider, setCfgApiProvider] = useState("");
+  const [cfgApiSyncEnabled, setCfgApiSyncEnabled] = useState(false);
+  const [cfgApiPublicKey, setCfgApiPublicKey] = useState("");
+  const [cfgApiPrivateKey, setCfgApiPrivateKey] = useState("");
+  const [cfgClearApiPrivateKey, setCfgClearApiPrivateKey] = useState(false);
+  const [cfgApiRaceSlug, setCfgApiRaceSlug] = useState("");
+  const [cfgApiSyncPrizes, setCfgApiSyncPrizes] = useState(true);
+  const [cfgApiSyncDates, setCfgApiSyncDates] = useState(true);
+  const [cfgApiRaces, setCfgApiRaces] = useState<PartnerRaceSummary[]>([]);
+  const [cfgApiTestMsg, setCfgApiTestMsg] = useState<string | null>(null);
+  const [testingCfgApi, setTestingCfgApi] = useState(false);
   const [savingCfg, setSavingCfg] = useState(false);
 
   const lastTriggerRef = useRef(createTrigger);
@@ -309,6 +363,16 @@ export function LeaderboardsTab({
       Math.round(((Number(b.auto_wager_growth_interval_ms) || 43_200_000) / 3_600_000) * 10) / 10,
     );
     setCfgGrowthHours(String(hrs));
+    setCfgApiProvider(b.api_provider || "");
+    setCfgApiSyncEnabled(Boolean(b.api_sync_enabled));
+    setCfgApiPublicKey(b.api_public_key || "");
+    setCfgApiPrivateKey("");
+    setCfgClearApiPrivateKey(false);
+    setCfgApiRaceSlug(b.api_race_slug || "");
+    setCfgApiSyncPrizes(b.api_sync_prizes !== 0);
+    setCfgApiSyncDates(b.api_sync_dates !== 0);
+    setCfgApiRaces([]);
+    setCfgApiTestMsg(null);
   }, []);
 
   const loadDetail = useCallback(
@@ -331,6 +395,13 @@ export function LeaderboardsTab({
 
   useEffect(() => {
     void loadBoards();
+    adminApi<{ providers?: PartnerProviderMeta[] }>("/api/admin/leaderboards/api-providers")
+      .then((res) => {
+        if (Array.isArray(res.providers) && res.providers.length > 0) {
+          setApiProviders(res.providers);
+        }
+      })
+      .catch(() => {});
   }, [loadBoards]);
 
   useEffect(() => {
@@ -408,7 +479,11 @@ export function LeaderboardsTab({
     try {
       const autoSlug = slugifyInput(cleanTitle);
       const effectiveSlug = slugTouched ? newSlug : autoSlug.length >= 2 ? autoSlug : "";
-      const res = await adminApi<{ ok: boolean; slug: string }>("/api/admin/leaderboards", {
+      const res = await adminApi<{
+        ok: boolean;
+        slug: string;
+        sync?: { ok: boolean; message: string; error?: string } | null;
+      }>("/api/admin/leaderboards", {
         method: "POST",
         body: {
           title: cleanTitle,
@@ -426,6 +501,13 @@ export function LeaderboardsTab({
           is_demo: newIsDemo,
           starts_at: startsAt,
           ends_at: endsAt,
+          api_provider: newApiProvider,
+          api_sync_enabled: newApiProvider ? newApiSyncEnabled : false,
+          api_public_key: newApiPublicKey.trim(),
+          api_private_key: newApiPrivateKey.trim(),
+          api_race_slug: newApiRaceSlug.trim(),
+          api_sync_prizes: newApiSyncPrizes,
+          api_sync_dates: newApiSyncDates,
           spots,
         },
       });
@@ -435,10 +517,25 @@ export function LeaderboardsTab({
       setNewSubtitle("");
       setNewBadge("");
       setNewIsDemo(false);
+      setNewApiProvider("");
+      setNewApiPublicKey("");
+      setNewApiPrivateKey("");
+      setNewApiRaceSlug("");
+      setNewApiRaces([]);
+      setNewApiTestMsg(null);
       setCreateOpen(false);
       await loadBoards();
       onChanged();
-      notify(`Created leaderboard "${cleanTitle}"`, "success");
+      if (res.sync) {
+        notify(
+          res.sync.ok
+            ? `Created "${cleanTitle}" — ${res.sync.message}`
+            : `Created "${cleanTitle}", initial API sync failed: ${res.sync.message}`,
+          res.sync.ok ? "success" : "info",
+        );
+      } else {
+        notify(`Created leaderboard "${cleanTitle}"`, "success");
+      }
       onSelectBoardSlug(res.slug);
     } catch (err) {
       notify(`Create failed: ${errorCode(err)}`, "error");
@@ -520,6 +617,86 @@ export function LeaderboardsTab({
   };
 
   /* ───────────── Studio Actions ───────────── */
+
+  const handleStudioSyncNow = async (slugOverride?: string) => {
+    const targetSlug = slugOverride || boardSlug;
+    if (!targetSlug) return;
+    setBusyAction("api-sync");
+    try {
+      const res = await adminApi<{ ok: boolean; synced: boolean; message: string }>(
+        `/api/admin/leaderboards/${encodeURIComponent(targetSlug)}/sync`,
+        { method: "POST", body: {} },
+      );
+      await loadDetail(targetSlug, true);
+      await loadBoards();
+      onChanged();
+      notify(res.message || "Synced from partner API", res.synced ? "success" : "info");
+    } catch (err) {
+      await loadDetail(targetSlug, true);
+      notify(`API sync failed: ${errorCode(err)}`, "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleTestNewApi = async () => {
+    if (!newApiProvider) return;
+    setTestingNewApi(true);
+    setNewApiTestMsg(null);
+    try {
+      const res = await adminApi<{ ok: boolean; races: PartnerRaceSummary[]; message: string }>(
+        "/api/admin/leaderboards/api-test",
+        {
+          method: "POST",
+          body: {
+            provider: newApiProvider,
+            api_public_key: newApiPublicKey.trim(),
+            api_private_key: newApiPrivateKey.trim(),
+          },
+        },
+      );
+      setNewApiRaces(res.races || []);
+      setNewApiTestMsg(res.message);
+      notify(res.message, "success");
+    } catch (err) {
+      const msg = errorCode(err);
+      setNewApiRaces([]);
+      setNewApiTestMsg(`Error: ${msg}`);
+      notify(`API test failed: ${msg}`, "error");
+    } finally {
+      setTestingNewApi(false);
+    }
+  };
+
+  const handleTestCfgApi = async () => {
+    if (!cfgApiProvider || !boardSlug) return;
+    setTestingCfgApi(true);
+    setCfgApiTestMsg(null);
+    try {
+      const res = await adminApi<{ ok: boolean; races: PartnerRaceSummary[]; message: string }>(
+        "/api/admin/leaderboards/api-test",
+        {
+          method: "POST",
+          body: {
+            provider: cfgApiProvider,
+            api_public_key: cfgApiPublicKey.trim(),
+            api_private_key: cfgApiPrivateKey.trim(),
+            board_slug: boardSlug,
+          },
+        },
+      );
+      setCfgApiRaces(res.races || []);
+      setCfgApiTestMsg(res.message);
+      notify(res.message, "success");
+    } catch (err) {
+      const msg = errorCode(err);
+      setCfgApiRaces([]);
+      setCfgApiTestMsg(`Error: ${msg}`);
+      notify(`API test failed: ${msg}`, "error");
+    } finally {
+      setTestingCfgApi(false);
+    }
+  };
 
   const handleStudioAutoRank = async () => {
     if (!boardSlug) return;
@@ -815,14 +992,13 @@ export function LeaderboardsTab({
 
   /* ───────────── Race Settings Save ───────────── */
 
-  const handleSaveSettings = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!boardSlug) return;
+  const saveSettingsRequest = async (): Promise<string | null> => {
+    if (!boardSlug) return null;
     const startsAt = fromLocalISO(cfgStartsAt);
     const endsAt = fromLocalISO(cfgEndsAt);
     if (startsAt && endsAt && endsAt <= startsAt) {
       notify("End date must be after start date", "error");
-      return;
+      return null;
     }
     setSavingCfg(true);
     try {
@@ -854,27 +1030,51 @@ export function LeaderboardsTab({
             hidden: cfgHidden,
             auto_rank_by_wagered: cfgAutoRank,
             auto_hidden_above_rank: Math.max(0, Math.floor(Number(cfgAutoHiddenRank) || 0)),
-            auto_wager_growth_enabled: cfgGrowthEnabled,
+            auto_wager_growth_enabled: cfgApiProvider && cfgApiSyncEnabled ? false : cfgGrowthEnabled,
             auto_wager_growth_pct: clampWagerGrowthPct(Number(cfgGrowthPct)),
             auto_wager_growth_interval_ms: clampWagerGrowthIntervalMs(
               Math.round(hoursNum * 3_600_000),
             ),
+            api_provider: cfgApiProvider,
+            api_sync_enabled: cfgApiProvider ? cfgApiSyncEnabled : false,
+            api_public_key: cfgApiPublicKey.trim(),
+            api_private_key: cfgApiPrivateKey.trim() || undefined,
+            clear_api_private_key: cfgClearApiPrivateKey,
+            api_race_slug: cfgApiRaceSlug.trim(),
+            api_sync_prizes: cfgApiSyncPrizes,
+            api_sync_dates: cfgApiSyncDates,
           },
         },
       );
       const savedSlug = res.slug || boardSlug;
       await loadBoards();
       onChanged();
-      notify("Leaderboard settings saved", "success");
       if (savedSlug !== boardSlug) {
         onSelectBoardSlug(savedSlug);
       } else {
         await loadDetail(savedSlug, true);
       }
+      return savedSlug;
     } catch (err) {
       notify(`Save failed: ${errorCode(err)}`, "error");
+      return null;
     } finally {
       setSavingCfg(false);
+    }
+  };
+
+  const handleSaveSettings = async (e: FormEvent) => {
+    e.preventDefault();
+    const savedSlug = await saveSettingsRequest();
+    if (savedSlug) {
+      notify("Leaderboard settings saved", "success");
+    }
+  };
+
+  const handleSaveAndSyncSettings = async () => {
+    const savedSlug = await saveSettingsRequest();
+    if (savedSlug && cfgApiProvider) {
+      await handleStudioSyncNow(savedSlug);
     }
   };
 
@@ -950,6 +1150,11 @@ export function LeaderboardsTab({
           })
         : [];
 
+    const activeNewProvider =
+      apiProviders.find((p) => p.id === newApiProvider) || null;
+    const activeCfgProvider =
+      apiProviders.find((p) => p.id === cfgApiProvider) || null;
+
     return (
       <div className="kadm-stack">
         {/* Studio Header */}
@@ -985,6 +1190,23 @@ export function LeaderboardsTab({
               <span className="kadm-badge kadm-badge--info">{board.badge.trim().toUpperCase()}</span>
             )}
             <span className="kadm-badge kadm-badge--muted">{partnerLabel(board.partner)}</span>
+            {board.api_provider ? (
+              <span
+                className={`kadm-badge ${
+                  board.api_last_sync_error
+                    ? "kadm-badge--warn"
+                    : board.api_sync_enabled
+                      ? "kadm-badge--live"
+                      : "kadm-badge--muted"
+                }`}
+              >
+                {board.api_last_sync_error
+                  ? "API Error"
+                  : board.api_sync_enabled
+                    ? `API: ${partnerLabel(board.api_provider)}`
+                    : `API Paused (${partnerLabel(board.api_provider)})`}
+              </span>
+            ) : null}
             {board.show_in_drawer !== 0 && (
               <span className="kadm-badge kadm-badge--muted">Sidebar</span>
             )}
@@ -994,6 +1216,18 @@ export function LeaderboardsTab({
           </div>
 
           <div className="kadm-studio-bar__right">
+            {board.api_provider ? (
+              <button
+                type="button"
+                className="kadm-btn kadm-btn--secondary kadm-btn--sm"
+                disabled={busyAction === "api-sync"}
+                onClick={() => void handleStudioSyncNow()}
+                title="Fetch latest wagers and prizes from the partner API"
+              >
+                <IconRefresh size={14} />
+                <span>{busyAction === "api-sync" ? "Syncing…" : "Sync API Now"}</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className="kadm-btn kadm-btn--secondary kadm-btn--sm"
@@ -1922,6 +2156,224 @@ export function LeaderboardsTab({
               </div>
             </div>
 
+            <div className="kadm-card kadm-panel">
+              <div className="kadm-panel__head">
+                <div>
+                  <h3 className="kadm-panel__title">Partner API Integration (Live Wager Sync)</h3>
+                  <p className="kadm-panel__sub">
+                    Select a supported casino API provider and enter its keys. Secret keys stay on the server and are never exposed publicly.
+                  </p>
+                </div>
+                {cfgApiProvider ? (
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--secondary kadm-btn--sm"
+                    disabled={savingCfg || busyAction === "api-sync"}
+                    onClick={() => void handleSaveAndSyncSettings()}
+                  >
+                    <IconRefresh size={14} />
+                    <span>{busyAction === "api-sync" ? "Syncing…" : "Save & Sync Now"}</span>
+                  </button>
+                ) : null}
+              </div>
+
+              <div className="kadm-form-grid">
+                <label className="kadm-field">
+                  <span className="kadm-field__label">Data Source / API Provider</span>
+                  <select
+                    className="kadm-select"
+                    value={cfgApiProvider}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setCfgApiProvider(next);
+                      setCfgApiRaces([]);
+                      setCfgApiTestMsg(null);
+                      if (next) {
+                        setCfgApiSyncEnabled(true);
+                        const meta = apiProviders.find((p) => p.id === next);
+                        if (meta) {
+                          if (!cfgPartner.trim() || cfgPartner.trim().toLowerCase() === "stake") {
+                            setCfgPartner(meta.defaultPartnerKey);
+                          }
+                          if (
+                            !cfgPartnerUrl.trim() ||
+                            cfgPartnerUrl.trim() === "https://stake.com/?c=KDEENOFF"
+                          ) {
+                            setCfgPartnerUrl(meta.defaultSignupUrl);
+                          }
+                        }
+                      } else {
+                        setCfgApiSyncEnabled(false);
+                      }
+                    }}
+                  >
+                    <option value="">Manual / CSV (No API)</option>
+                    {apiProviders.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.website.replace(/^https?:\/\//, "")})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {activeCfgProvider ? (
+                  <label className="kadm-switch-row">
+                    <div>
+                      <strong>Enable Automatic Background Sync (Every 5m)</strong>
+                      <span className="kadm-field__hint">
+                        Automatically pulls live wagers from {activeCfgProvider.name} every 5 minutes.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={cfgApiSyncEnabled}
+                      onChange={(e) => setCfgApiSyncEnabled(e.target.checked)}
+                    />
+                  </label>
+                ) : null}
+
+                {activeCfgProvider ? (
+                  <>
+                    <label className="kadm-field">
+                      <span className="kadm-field__label">{activeCfgProvider.publicKeyLabel}</span>
+                      <input
+                        type="text"
+                        className="kadm-input"
+                        placeholder={activeCfgProvider.publicKeyPlaceholder}
+                        value={cfgApiPublicKey}
+                        onChange={(e) => setCfgApiPublicKey(e.target.value)}
+                      />
+                    </label>
+
+                    <label className="kadm-field">
+                      <span className="kadm-field__label">{activeCfgProvider.privateKeyLabel}</span>
+                      <input
+                        type="password"
+                        className="kadm-input"
+                        placeholder={
+                          board.api_has_private_key && !cfgClearApiPrivateKey
+                            ? `Saved: ${board.api_private_key_masked} — leave blank to keep`
+                            : activeCfgProvider.privateKeyPlaceholder
+                        }
+                        value={cfgApiPrivateKey}
+                        onChange={(e) => {
+                          setCfgApiPrivateKey(e.target.value);
+                          if (e.target.value) setCfgClearApiPrivateKey(false);
+                        }}
+                      />
+                      {board.api_has_private_key ? (
+                        <label className="kadm-switch-label" style={{ marginTop: 6 }}>
+                          <input
+                            type="checkbox"
+                            checked={cfgClearApiPrivateKey}
+                            onChange={(e) => {
+                              setCfgClearApiPrivateKey(e.target.checked);
+                              if (e.target.checked) setCfgApiPrivateKey("");
+                            }}
+                          />
+                          <span>Clear saved secret key</span>
+                        </label>
+                      ) : null}
+                    </label>
+
+                    <div className="kadm-field kadm-field--full">
+                      <span className="kadm-field__label">{activeCfgProvider.raceSlugLabel}</span>
+                      <div className="kadm-kv-add">
+                        <input
+                          type="text"
+                          className="kadm-input"
+                          placeholder="Blank = auto-detect active race"
+                          value={cfgApiRaceSlug}
+                          onChange={(e) => setCfgApiRaceSlug(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="kadm-btn kadm-btn--secondary kadm-btn--sm"
+                          disabled={testingCfgApi}
+                          onClick={() => void handleTestCfgApi()}
+                        >
+                          <IconRefresh size={14} />
+                          <span>{testingCfgApi ? "Testing…" : "Test Keys & Load Races"}</span>
+                        </button>
+                      </div>
+                      <span className="kadm-field__hint">{activeCfgProvider.raceSlugHint}</span>
+                    </div>
+
+                    {cfgApiRaces.length > 0 ? (
+                      <div className="kadm-field kadm-field--full">
+                        <span className="kadm-field__label">Active {activeCfgProvider.name} Races (click to bind)</span>
+                        <div className="kadm-inline-pills">
+                          {cfgApiRaces.map((r) => (
+                            <button
+                              key={r.slug}
+                              type="button"
+                              className={`kadm-bump${cfgApiRaceSlug === r.slug ? " is-active" : ""}`}
+                              onClick={() => setCfgApiRaceSlug(r.slug)}
+                            >
+                              {r.name} ({r.slug})
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <label className="kadm-switch-row">
+                      <div>
+                        <strong>Sync Prize Pool &amp; Spot Prizes from API</strong>
+                        <span className="kadm-field__hint">
+                          Updates headline pool and rank spot prizes from the partner race config.
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={cfgApiSyncPrizes}
+                        onChange={(e) => setCfgApiSyncPrizes(e.target.checked)}
+                      />
+                    </label>
+
+                    <label className="kadm-switch-row">
+                      <div>
+                        <strong>Sync Start &amp; End Dates from API</strong>
+                        <span className="kadm-field__hint">
+                          Keeps race countdown window aligned with the partner schedule.
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={cfgApiSyncDates}
+                        onChange={(e) => setCfgApiSyncDates(e.target.checked)}
+                      />
+                    </label>
+                  </>
+                ) : null}
+              </div>
+
+              {(cfgApiTestMsg || board.api_last_sync_at || board.api_last_sync_error || board.api_resolved_race_slug) ? (
+                <div className="kadm-stack-sm" style={{ marginTop: 12 }}>
+                  <div className="kadm-studio-metrics">
+                    {board.api_resolved_race_slug ? (
+                      <span>
+                        Bound Race: <code>{board.api_resolved_race_slug}</code>
+                      </span>
+                    ) : null}
+                    {board.api_last_sync_at ? (
+                      <span>
+                        Last Sync: <strong>{relTime(board.api_last_sync_at, now)}</strong>
+                      </span>
+                    ) : null}
+                    {board.api_last_sync_error ? (
+                      <span className="kadm-badge kadm-badge--warn">
+                        Error: {board.api_last_sync_error}
+                      </span>
+                    ) : board.api_last_sync_at ? (
+                      <span className="kadm-badge kadm-badge--live">Synced / Connected</span>
+                    ) : null}
+                  </div>
+                  {cfgApiTestMsg ? <p className="kadm-muted">{cfgApiTestMsg}</p> : null}
+                </div>
+              ) : null}
+            </div>
+
             <div className="kadm-split-grid">
               <div className="kadm-card kadm-panel">
                 <div className="kadm-panel__head">
@@ -1938,6 +2390,7 @@ export function LeaderboardsTab({
                       <option value="kdeenoff">KDeenOff Monkey Drops (All Editions)</option>
                       <option value="kdeenoff-camo">KDeenOff Street Camo &amp; Patch Pack</option>
                       <option value="kdeenoff-luxe">KDeenOff Luxe Metals &amp; Stone</option>
+                      <option value="partner">Partner / Casino Avatars</option>
                       <option value="none">Initials Only (No Avatars)</option>
                     </select>
                   </label>
@@ -2054,6 +2507,11 @@ export function LeaderboardsTab({
                   <h3 className="kadm-panel__title">Automated Wager Growth Engine</h3>
                 </div>
                 <div className="kadm-stack-sm">
+                  {cfgApiProvider && cfgApiSyncEnabled ? (
+                    <p className="kadm-field__hint">
+                      Simulated wager growth is paused automatically while Partner API Sync is enabled.
+                    </p>
+                  ) : null}
                   <label className="kadm-switch-row">
                     <div>
                       <strong>Enable Board-Wide Scheduled Growth</strong>
@@ -2148,6 +2606,9 @@ export function LeaderboardsTab({
   }
 
   /* ───────────── Render Mode A: Races List ───────────── */
+
+  const activeNewProvider =
+    apiProviders.find((p) => p.id === newApiProvider) || null;
 
   return (
     <div className="kadm-stack">
@@ -2297,6 +2758,7 @@ export function LeaderboardsTab({
                 <option value="kdeenoff">KDeenOff Monkey Drops (All Editions)</option>
                 <option value="kdeenoff-camo">KDeenOff Street Camo &amp; Patch</option>
                 <option value="kdeenoff-luxe">KDeenOff Luxe Metals &amp; Stone</option>
+                <option value="partner">Partner / Casino Avatars</option>
                 <option value="none">Initials Only</option>
               </select>
             </label>
@@ -2431,6 +2893,140 @@ export function LeaderboardsTab({
                 onChange={(e) => setNewIsDemo(e.target.checked)}
               />
             </label>
+
+            <label className="kadm-field kadm-field--full">
+              <span className="kadm-field__label">Data Source / Partner API</span>
+              <select
+                className="kadm-select"
+                value={newApiProvider}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setNewApiProvider(next);
+                  setNewApiRaces([]);
+                  setNewApiTestMsg(null);
+                  if (next) {
+                    setNewApiSyncEnabled(true);
+                    const meta = apiProviders.find((p) => p.id === next);
+                    if (meta) {
+                      if (!newPartner.trim() || newPartner.trim().toLowerCase() === "stake") {
+                        setNewPartner(meta.defaultPartnerKey);
+                      }
+                      if (
+                        !newPartnerUrl.trim() ||
+                        newPartnerUrl.trim() === "https://stake.com/?c=KDEENOFF"
+                      ) {
+                        setNewPartnerUrl(meta.defaultSignupUrl);
+                      }
+                    }
+                  }
+                }}
+              >
+                <option value="">Manual / CSV (No API)</option>
+                {apiProviders.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.website.replace(/^https?:\/\//, "")})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {activeNewProvider ? (
+              <>
+                <label className="kadm-field">
+                  <span className="kadm-field__label">{activeNewProvider.publicKeyLabel}</span>
+                  <input
+                    type="text"
+                    className="kadm-input"
+                    placeholder={activeNewProvider.publicKeyPlaceholder}
+                    value={newApiPublicKey}
+                    onChange={(e) => setNewApiPublicKey(e.target.value)}
+                  />
+                </label>
+
+                <label className="kadm-field">
+                  <span className="kadm-field__label">{activeNewProvider.privateKeyLabel}</span>
+                  <input
+                    type="password"
+                    className="kadm-input"
+                    placeholder={activeNewProvider.privateKeyPlaceholder}
+                    value={newApiPrivateKey}
+                    onChange={(e) => setNewApiPrivateKey(e.target.value)}
+                  />
+                </label>
+
+                <div className="kadm-field kadm-field--full">
+                  <span className="kadm-field__label">{activeNewProvider.raceSlugLabel}</span>
+                  <div className="kadm-kv-add">
+                    <input
+                      type="text"
+                      className="kadm-input"
+                      placeholder="Blank = auto-detect active race"
+                      value={newApiRaceSlug}
+                      onChange={(e) => setNewApiRaceSlug(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="kadm-btn kadm-btn--secondary kadm-btn--sm"
+                      disabled={testingNewApi}
+                      onClick={() => void handleTestNewApi()}
+                    >
+                      <IconRefresh size={14} />
+                      <span>{testingNewApi ? "Testing…" : "Test Keys & Fetch Races"}</span>
+                    </button>
+                  </div>
+                  <span className="kadm-field__hint">{activeNewProvider.raceSlugHint}</span>
+                </div>
+
+                {newApiTestMsg ? (
+                  <p className="kadm-muted kadm-field--full">{newApiTestMsg}</p>
+                ) : null}
+
+                {newApiRaces.length > 0 ? (
+                  <div className="kadm-field kadm-field--full">
+                    <span className="kadm-field__label">Active {activeNewProvider.name} Races (click to select)</span>
+                    <div className="kadm-inline-pills">
+                      {newApiRaces.map((r) => (
+                        <button
+                          key={r.slug}
+                          type="button"
+                          className={`kadm-bump${newApiRaceSlug === r.slug ? " is-active" : ""}`}
+                          onClick={() => setNewApiRaceSlug(r.slug)}
+                        >
+                          {r.name} ({r.slug})
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                <label className="kadm-switch-row">
+                  <div>
+                    <strong>Auto-Sync Every 5m</strong>
+                    <span className="kadm-field__hint">Keep wagers updated automatically.</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={newApiSyncEnabled}
+                    onChange={(e) => setNewApiSyncEnabled(e.target.checked)}
+                  />
+                </label>
+
+                <label className="kadm-switch-row">
+                  <div>
+                    <strong>Sync Prizes &amp; Dates</strong>
+                    <span className="kadm-field__hint">Pull pool, spots, and schedule from API.</span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={newApiSyncPrizes && newApiSyncDates}
+                    onChange={(e) => {
+                      setNewApiSyncPrizes(e.target.checked);
+                      setNewApiSyncDates(e.target.checked);
+                    }}
+                  />
+                </label>
+              </>
+            ) : null}
           </div>
 
           <div className="kadm-form-foot">
@@ -2512,6 +3108,21 @@ export function LeaderboardsTab({
                       {Boolean(b.auto_wager_growth_enabled) && (
                         <span className="kadm-badge kadm-badge--info">Auto-Growth</span>
                       )}
+                      {b.api_provider ? (
+                        <span
+                          className={`kadm-badge ${
+                            b.api_last_sync_error
+                              ? "kadm-badge--warn"
+                              : b.api_sync_enabled
+                                ? "kadm-badge--live"
+                                : "kadm-badge--muted"
+                          }`}
+                        >
+                          {b.api_sync_enabled
+                            ? `API: ${partnerLabel(b.api_provider)}`
+                            : "API Paused"}
+                        </span>
+                      ) : null}
                     </div>
                     <h3 className="kadm-board-card__title">{b.title}</h3>
                     <code className="kadm-code">/leaderboards/{b.slug}/</code>

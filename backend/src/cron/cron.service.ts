@@ -1,5 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
+import { PartnerSyncService } from "../partner-sync/partner-sync.service";
 import { RafflesService } from "../raffles/raffles.service";
 import { WagerGrowthService } from "../wager-growth/wager-growth.service";
 
@@ -10,7 +11,17 @@ export class CronService {
   constructor(
     private readonly wagerGrowth: WagerGrowthService,
     private readonly raffles: RafflesService,
+    private readonly partnerSync: PartnerSyncService,
   ) {}
+
+  @Cron("*/5 * * * *")
+  async handlePartnerSync(): Promise<void> {
+    try {
+      await this.partnerSync.runScheduledPartnerSync();
+    } catch (err) {
+      this.logger.error(`scheduled partner sync failed: ${(err as Error)?.message || err}`);
+    }
+  }
 
   @Cron("*/15 * * * *")
   async handleScheduled(): Promise<void> {

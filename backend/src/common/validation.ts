@@ -50,6 +50,8 @@ export const RESERVED_BOARD_SLUGS = new Set([
   "admin",
   "new",
   "api",
+  "api-providers",
+  "api-test",
 ]);
 
 /** Route patterns, identical to the Worker router. */
