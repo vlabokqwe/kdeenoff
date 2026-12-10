@@ -336,17 +336,15 @@ function EmpireAvatarFallback() {
       aria-hidden="true"
       focusable="false"
     >
-      <circle cx="64" cy="64" r="61" fill="#231247" stroke="#120726" strokeWidth={4.5} />
-      <circle cx="64" cy="64" r="50" fill="#170b33" stroke="#8b5cf6" strokeWidth={2.8} />
-      <path
-        d="M64,34 C76,52 90,66 90,82 C90,96 78,106 64,106 C50,106 38,96 38,82 C38,66 52,52 64,34 Z"
-        fill="#a855f7"
-        stroke="#120726"
-        strokeWidth={3.8}
-        strokeLinejoin="round"
-      />
-      <path d="M48,34 L45,19 L57,27 L64,15 L71,27 L83,19 L80,34 Z" fill="#facc15" stroke="#120726" strokeWidth={3} strokeLinejoin="round" />
-      <polygon points="64,61 75,78 64,95 53,78" fill="#f3e8ff" opacity="0.4" />
+      <circle cx="64" cy="64" r="61" fill="#120d1d" stroke="#0c0910" strokeWidth={4.5} />
+      <circle cx="64" cy="64" r="50" fill="#19132b" stroke="#6d45e9" strokeWidth={2.6} />
+      <circle cx="64" cy="64" r="34" fill="#6d45e9" opacity="0.16" />
+      <g transform="translate(35.13 31.2) scale(2.05)">
+        <path
+          d="M28.1702 12.339V8.13678L22.9785 5.1335V9.3474L19.2419 7.18225V2.96835L14.0851 0L8.89342 3.00327V7.20553L5.14514 9.37068V5.15678L0 8.13678V24.3987L13.1539 32V26.0517L5.14514 21.4303V15.319L14.0851 10.1506L23.0251 15.319V21.4303L15.0164 26.0517V32L28.1702 24.3987V15.3772V12.339Z"
+          fill="#7c5cfa"
+        />
+      </g>
     </svg>
   );
 }
@@ -907,8 +905,8 @@ export function LeaderboardShell({
     extractPromoCodeFromUrl(board?.partner_signup_url) ||
     (isEmpirePartner
       ? extractPromoCode(siteSettings.empiredrop_promo_code) ||
-        extractPromoCodeFromUrl(siteSettings.empiredrop_signup_url) ||
-        liveSitePromoCode
+      extractPromoCodeFromUrl(siteSettings.empiredrop_signup_url) ||
+      liveSitePromoCode
       : liveSitePromoCode);
   const { copied, copy } = useCopy(promoCode);
 

@@ -1,5 +1,5 @@
 /**
- * Ambient backdrop of official EmpireDrop IRL item cutouts for the EmpireDrop leaderboard theme.
+ * Ambient backdrop of official EmpireDrop IRL item cutouts arranged along the left and right sides.
  */
 
 interface EmpireDropBgItem {
@@ -9,11 +9,11 @@ interface EmpireDropBgItem {
 
 const HERO_ITEMS: readonly EmpireDropBgItem[] = [
   { slot: 1, src: "/img/partners/empiredrop-items/rolex-skydweller.png" },
-  { slot: 2, src: "/img/partners/empiredrop-items/iphone-17-pro-max.webp" },
+  { slot: 2, src: "/img/partners/empiredrop-items/lv-keepall.webp" },
   { slot: 3, src: "/img/partners/empiredrop-items/dunk-chunky.webp" },
-  { slot: 4, src: "/img/partners/empiredrop-items/lv-keepall.webp" },
-  { slot: 5, src: "/img/partners/empiredrop-items/ps5-console.webp" },
-  { slot: 6, src: "/img/partners/empiredrop-items/dunk-offwhite.webp" },
+  { slot: 4, src: "/img/partners/empiredrop-items/dunk-offwhite.webp" },
+  { slot: 5, src: "/img/partners/empiredrop-items/iphone-17-pro-max.webp" },
+  { slot: 6, src: "/img/partners/empiredrop-items/ps5-console.webp" },
 ];
 
 const FLANK_ITEMS: readonly EmpireDropBgItem[] = [
