@@ -163,15 +163,22 @@ const moneyShortFmt = new Intl.NumberFormat("en-US", {
 export const money = (cents: unknown): string => moneyFmt.format((Number(cents) || 0) / 100);
 export const moneyShort = (cents: unknown): string => moneyShortFmt.format((Number(cents) || 0) / 100);
 
-/** 10000 → "10K", 1500 → "1.5K", 1000000 → "1M". */
+/** 500 → "0.5K", 1500 → "1.5K", 10000 → "10K", 1000000 → "1M" (input in cents). */
 export function moneyK(cents: unknown): string {
-  const value = (Number(cents) || 0) / 100;
+  const raw = Number(cents);
+  const value = Number.isFinite(raw) ? raw / 100 : 0;
   const sign = value < 0 ? "-" : "";
   const n = Math.abs(value);
-  const trim = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(1)).replace(/\.0$/, "");
-  if (n >= 1_000_000) return `${sign}${trim(n / 1_000_000)}M`;
-  if (n >= 1_000) return `${sign}${trim(n / 1_000)}K`;
-  return `${sign}${Math.round(n)}`;
+  if (n === 0) return "0";
+  const formatUnit = (v: number) => {
+    const decimals = v >= 100 ? 0 : v >= 10 ? 1 : v >= 0.01 ? 2 : 3;
+    return Number(v.toFixed(decimals));
+  };
+  if (n >= 1_000_000) return `${sign}${formatUnit(n / 1_000_000)}M`;
+  const inK = formatUnit(n / 1_000);
+  if (inK >= 1_000) return `${sign}${formatUnit(n / 1_000_000)}M`;
+  if (inK === 0) return "0";
+  return `${sign}${inK}K`;
 }
 
 export type Cadence = "WEEKLY" | "MONTHLY" | "DAILY" | "RACE";

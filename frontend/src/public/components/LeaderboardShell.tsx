@@ -869,21 +869,22 @@ export function LeaderboardShell({
     ? normalizeBoardTheme(previewBoard?.board_theme)
     : "zeus";
   const isEmpireTheme = zeusTheme && activeBoardTheme === "empiredrop";
+  const metaBoard = board || previewBoard;
 
   useEffect(() => {
     onBoardThemeChange?.(activeBoardTheme);
   }, [activeBoardTheme, onBoardThemeChange]);
 
-  const partnerRawKey = String(board?.partner || "")
+  const partnerRawKey = String(metaBoard?.partner || "")
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "");
-  const boardUrlLower = String(board?.partner_signup_url || "").trim().toLowerCase();
+  const boardUrlLower = String(metaBoard?.partner_signup_url || "").trim().toLowerCase();
   const isEmpirePartner =
     partnerRawKey === "empiredrop" ||
     partnerRawKey === "empire" ||
     boardUrlLower.includes("empiredrop.com") ||
-    (isEmpireTheme && !board?.partner);
+    (isEmpireTheme && !metaBoard?.partner);
   const is500Partner =
     !isEmpirePartner &&
     (!partnerRawKey ||
@@ -896,13 +897,13 @@ export function LeaderboardShell({
     extractPromoCodeFromUrl(siteSettings.partner_signup_url) ||
     (defaultPartner ? partnerCode(defaultPartner) : site.promoCode);
   const signupHref =
-    board?.partner_signup_url ||
+    metaBoard?.partner_signup_url ||
     (isEmpirePartner
       ? siteSettings.empiredrop_signup_url || empirePartnerConfig?.url || "https://empiredrop.com/c/KDEENOFF"
       : siteSettings.partner_signup_url || defaultPartner?.url || "#");
   const promoCode =
-    extractPromoCode(board?.promo_code) ||
-    extractPromoCodeFromUrl(board?.partner_signup_url) ||
+    extractPromoCode(metaBoard?.promo_code) ||
+    extractPromoCodeFromUrl(metaBoard?.partner_signup_url) ||
     (isEmpirePartner
       ? extractPromoCode(siteSettings.empiredrop_promo_code) ||
       extractPromoCodeFromUrl(siteSettings.empiredrop_signup_url) ||
@@ -912,19 +913,19 @@ export function LeaderboardShell({
 
   const theme = isEmpirePartner
     ? "empiredrop"
-    : board
-      ? partnerTheme(board.partner)
+    : metaBoard
+      ? partnerTheme(metaBoard.partner)
       : isEmpireTheme
         ? "empiredrop"
         : "stake";
   const partnerCtaLabel = isEmpirePartner
     ? "EmpireDrop"
-    : board?.partner
-      ? partnerLabel(board.partner)
+    : metaBoard?.partner
+      ? partnerLabel(metaBoard.partner)
       : isEmpireTheme
         ? "EmpireDrop"
         : partnerLabel(siteSettings.partner_name || defaultPartner?.name);
-  const poolShort = board ? moneyShort(board.prize_pool_cents) : "$—";
+  const poolShort = metaBoard ? moneyShort(metaBoard.prize_pool_cents) : "$—";
 
   const zeusCardBg = useImgReady(
     zeusTheme && !collapse
@@ -955,8 +956,8 @@ export function LeaderboardShell({
     return <NotFoundPage />;
   }
 
-  const parts = board ? dhms(Number(board.ends_at) - now) : null;
-  const isEnded = Boolean(!isBoardLoading && board && !parts);
+  const parts = metaBoard ? dhms(Number(metaBoard.ends_at) - now) : null;
+  const isEnded = Boolean(!(isBoardLoading && !metaBoard) && metaBoard && !parts);
   const cd = parts || { d: "00", h: "00", m: "00", s: "00" };
 
   let emptyMessage = "";
@@ -1124,7 +1125,7 @@ export function LeaderboardShell({
       <header className="lb__intro section-head">
         <Heading className="title">
           <span className="accent" data-lb-pool-short>
-            {isBoardLoading ? (
+            {isBoardLoading && !metaBoard ? (
               <i className="lb__pool-skel skel" aria-hidden="true" />
             ) : (
               poolShort
@@ -1266,25 +1267,25 @@ export function LeaderboardShell({
                   <span className="slot-clock__pay" aria-hidden="true" />
                   <p>
                     <strong data-cd="d">
-                      {isBoardLoading ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.d}
+                      {isBoardLoading && !metaBoard ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.d}
                     </strong>
                     <span>Days</span>
                   </p>
                   <p>
                     <strong data-cd="h">
-                      {isBoardLoading ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.h}
+                      {isBoardLoading && !metaBoard ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.h}
                     </strong>
                     <span>Hrs</span>
                   </p>
                   <p>
                     <strong data-cd="m">
-                      {isBoardLoading ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.m}
+                      {isBoardLoading && !metaBoard ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.m}
                     </strong>
                     <span>Min</span>
                   </p>
                   <p>
                     <strong data-cd="s">
-                      {isBoardLoading ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.s}
+                      {isBoardLoading && !metaBoard ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.s}
                     </strong>
                     <span>Sec</span>
                   </p>
@@ -1303,25 +1304,25 @@ export function LeaderboardShell({
             <div className="countdown__cells">
               <p>
                 <strong data-cd="d">
-                  {isBoardLoading ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.d}
+                  {isBoardLoading && !metaBoard ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.d}
                 </strong>{" "}
                 <span>Days</span>
               </p>
               <p>
                 <strong data-cd="h">
-                  {isBoardLoading ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.h}
+                  {isBoardLoading && !metaBoard ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.h}
                 </strong>{" "}
                 <span>Hrs</span>
               </p>
               <p>
                 <strong data-cd="m">
-                  {isBoardLoading ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.m}
+                  {isBoardLoading && !metaBoard ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.m}
                 </strong>{" "}
                 <span>Min</span>
               </p>
               <p>
                 <strong data-cd="s">
-                  {isBoardLoading ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.s}
+                  {isBoardLoading && !metaBoard ? <i className="countdown__skel skel" aria-hidden="true" /> : cd.s}
                 </strong>{" "}
                 <span>Sec</span>
               </p>
