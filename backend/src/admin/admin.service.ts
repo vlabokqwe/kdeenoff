@@ -21,6 +21,7 @@ import {
   asString,
   asTrimmed,
   isValidSlug,
+  normalizeBoardTheme,
   toSlug,
 } from "../common/validation";
 import {
@@ -363,6 +364,8 @@ export class AdminService {
       const partner = asTrimmed(body.partner) || "stake";
       const partnerUrl = asTrimmed(body.partner_signup_url) || "https://stake.com/?c=KDEENOFF";
       const avatarStyle = asTrimmed(body.avatar_style) || "kdeenoff";
+      const rawBoardTheme =
+        body.board_theme !== undefined && body.board_theme !== null ? asTrimmed(body.board_theme) : "";
       const badge = asTrimmed(body.badge).slice(0, 24);
       const promoCode = asTrimmed(body.promo_code).slice(0, 40);
       const sortOrder = body.sort_order !== undefined ? (asInt(body.sort_order) ?? 0) : 0;
@@ -375,6 +378,11 @@ export class AdminService {
       const autoRank =
         body.auto_rank_by_wagered !== undefined ? (asBool(body.auto_rank_by_wagered) ? 1 : 0) : 1;
       const apiProvider = asTrimmed(body.api_provider).toLowerCase().slice(0, 40);
+      const boardTheme = rawBoardTheme
+        ? normalizeBoardTheme(rawBoardTheme)
+        : apiProvider === "empiredrop" || partner.toLowerCase() === "empiredrop"
+          ? "empiredrop"
+          : "zeus";
       if (apiProvider && !this.partnerSync.getProvider(apiProvider)) {
         return badRequest(`Unsupported partner API provider: "${apiProvider}"`);
       }
@@ -434,14 +442,14 @@ export class AdminService {
           this.db.stmt(
             `INSERT INTO leaderboards (
               slug, title, subtitle, starts_at, ends_at, prize_pool_cents,
-              hidden, archived, partner_signup_url, partner, avatar_style,
+              hidden, archived, partner_signup_url, partner, avatar_style, board_theme,
               auto_rank_by_wagered, auto_wager_growth_enabled, auto_wager_growth_pct,
               auto_wager_growth_interval_ms, auto_hidden_above_rank,
               badge, promo_code, sort_order, show_in_drawer, show_on_home, is_demo,
               api_provider, api_sync_enabled, api_public_key, api_private_key,
               api_race_slug, api_sync_prizes, api_sync_dates,
               created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             slug,
             title,
             subtitle,
@@ -452,6 +460,7 @@ export class AdminService {
             partnerUrl,
             partner,
             avatarStyle,
+            boardTheme,
             autoRank,
             growthEnabled,
             growthPct,
@@ -602,6 +611,10 @@ export class AdminService {
         body.avatar_style !== undefined && body.avatar_style !== null
           ? asTrimmed(body.avatar_style)
           : board.avatar_style;
+      const boardTheme =
+        body.board_theme !== undefined && body.board_theme !== null
+          ? normalizeBoardTheme(body.board_theme)
+          : normalizeBoardTheme(board.board_theme);
       const autoRank =
         body.auto_rank_by_wagered !== undefined && body.auto_rank_by_wagered !== null
           ? asBool(body.auto_rank_by_wagered)
@@ -728,7 +741,7 @@ export class AdminService {
         await this.db.run(
           `UPDATE leaderboards SET
             slug = ?, title = ?, subtitle = ?, starts_at = ?, ends_at = ?, prize_pool_cents = ?,
-            partner = ?, partner_signup_url = ?, avatar_style = ?, auto_rank_by_wagered = ?,
+            partner = ?, partner_signup_url = ?, avatar_style = ?, board_theme = ?, auto_rank_by_wagered = ?,
             auto_wager_growth_enabled = ?, auto_wager_growth_pct = ?,
             auto_wager_growth_interval_ms = ?, auto_hidden_above_rank = ?, hidden = ?,
             badge = ?, promo_code = ?, sort_order = ?, show_in_drawer = ?, show_on_home = ?,
@@ -745,6 +758,7 @@ export class AdminService {
           partner,
           partnerUrl,
           avatarStyle,
+          boardTheme,
           autoRank,
           effectiveGrowthEnabled,
           growthPct,
@@ -816,14 +830,14 @@ export class AdminService {
         this.db.stmt(
           `INSERT INTO leaderboards (
             slug, title, subtitle, starts_at, ends_at, prize_pool_cents,
-            hidden, archived, partner_signup_url, partner, avatar_style,
+            hidden, archived, partner_signup_url, partner, avatar_style, board_theme,
             auto_rank_by_wagered, auto_wager_growth_enabled, auto_wager_growth_pct,
             auto_wager_growth_interval_ms, auto_hidden_above_rank,
             badge, promo_code, sort_order, show_in_drawer, show_on_home, is_demo,
             api_provider, api_sync_enabled, api_public_key, api_private_key,
             api_race_slug, api_sync_prizes, api_sync_dates,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, '', ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, '', ?, ?, ?, ?)`,
           nextSlug,
           nextTitle,
           board.subtitle ?? null,
@@ -834,6 +848,7 @@ export class AdminService {
           board.partner_signup_url ?? null,
           board.partner ?? "stake",
           board.avatar_style || "kdeenoff",
+          normalizeBoardTheme(board.board_theme),
           Number(board.auto_rank_by_wagered) ? 1 : 0,
           Number(board.auto_wager_growth_enabled) ? 1 : 0,
           Number(board.auto_wager_growth_pct) || 3,

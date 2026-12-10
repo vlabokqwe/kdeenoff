@@ -81,6 +81,26 @@ export const site: Site = {
       ],
       cta: "Claim on 500 Casino",
     },
+    {
+      id: "empiredrop",
+      name: "EmpireDrop",
+      theme: "empiredrop",
+      logo: "/img/partners/empiredrop-wordmark.webp",
+      code: "KDEENOFF",
+      url: "https://empiredrop.com/r/KDEENOFF",
+      scene: "/img/partners/empiredrop-card-bg.webp",
+      mascot: "/img/partners/empiredrop-irl-showcase.webp",
+      bonuses: [
+        { type: "boxes", value: "IRL", label: "Real-world mystery boxes" },
+        { type: "leaderboard", value: "VIP", label: "Exclusive wager races" },
+      ],
+      conditions: [
+        "New account registered through our referral link",
+        "Promo code KDEENOFF entered on EmpireDrop",
+        "Unbox watches, sneakers, electronics & luxury items",
+      ],
+      cta: "Claim on EmpireDrop",
+    },
   ],
   social: {
     kick: "https://kick.com/kdeenoff",

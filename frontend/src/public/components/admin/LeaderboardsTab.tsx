@@ -114,6 +114,12 @@ function usdInputToCents(raw: string): number {
   return Math.round(n * 100);
 }
 
+function normalizeAdminBoardTheme(raw: string | null | undefined): "zeus" | "empiredrop" {
+  const v = String(raw || "").trim().toLowerCase();
+  if (v === "empiredrop" || v === "irl" || v === "purple") return "empiredrop";
+  return "zeus";
+}
+
 function normalizeAdminAvatarStyle(raw: string | null | undefined): string {
   const v = String(raw || "").trim().toLowerCase();
   if (v === "none" || v === "kdeenoff-camo" || v === "partner") return v;
@@ -202,6 +208,7 @@ export function LeaderboardsTab({
   const [newPartner, setNewPartner] = useState("stake");
   const [newPartnerUrl, setNewPartnerUrl] = useState("https://stake.com/?c=KDEENOFF");
   const [newAvatarStyle, setNewAvatarStyle] = useState("kdeenoff");
+  const [newBoardTheme, setNewBoardTheme] = useState<"zeus" | "empiredrop">("zeus");
   const [newBadge, setNewBadge] = useState("");
   const [newPromoCode, setNewPromoCode] = useState("KDEENOFF");
   const [newSortOrder, setNewSortOrder] = useState("0");
@@ -272,6 +279,7 @@ export function LeaderboardsTab({
   const [cfgStartsAt, setCfgStartsAt] = useState("");
   const [cfgEndsAt, setCfgEndsAt] = useState("");
   const [cfgAvatarStyle, setCfgAvatarStyle] = useState("kdeenoff");
+  const [cfgBoardTheme, setCfgBoardTheme] = useState<"zeus" | "empiredrop">("zeus");
   const [cfgHidden, setCfgHidden] = useState(false);
   const [cfgAutoRank, setCfgAutoRank] = useState(true);
   const [cfgAutoHiddenRank, setCfgAutoHiddenRank] = useState("25");
@@ -353,6 +361,7 @@ export function LeaderboardsTab({
     setCfgStartsAt(toLocalISO(b.starts_at));
     setCfgEndsAt(toLocalISO(b.ends_at));
     setCfgAvatarStyle(normalizeAdminAvatarStyle(b.avatar_style));
+    setCfgBoardTheme(normalizeAdminBoardTheme(b.board_theme));
     setCfgHidden(Boolean(b.hidden));
     setCfgAutoRank(Boolean(b.auto_rank_by_wagered));
     setCfgAutoHiddenRank(String(b.auto_hidden_above_rank ?? 25));
@@ -493,6 +502,7 @@ export function LeaderboardsTab({
           partner: newPartner.trim() || "stake",
           partner_signup_url: newPartnerUrl.trim() || "https://stake.com/?c=KDEENOFF",
           avatar_style: newAvatarStyle,
+          board_theme: newBoardTheme,
           badge: newBadge.trim(),
           promo_code: newPromoCode.trim(),
           sort_order: Math.floor(Number(newSortOrder) || 0),
@@ -516,6 +526,7 @@ export function LeaderboardsTab({
       setSlugTouched(false);
       setNewSubtitle("");
       setNewBadge("");
+      setNewBoardTheme("zeus");
       setNewIsDemo(false);
       setNewApiProvider("");
       setNewApiPublicKey("");
@@ -1027,6 +1038,7 @@ export function LeaderboardsTab({
             starts_at: startsAt ?? undefined,
             ends_at: endsAt ?? undefined,
             avatar_style: cfgAvatarStyle,
+            board_theme: cfgBoardTheme,
             hidden: cfgHidden,
             auto_rank_by_wagered: cfgAutoRank,
             auto_hidden_above_rank: Math.max(0, Math.floor(Number(cfgAutoHiddenRank) || 0)),
@@ -1188,6 +1200,9 @@ export function LeaderboardsTab({
             )}
             {board.badge?.trim() && (
               <span className="kadm-badge kadm-badge--info">{board.badge.trim().toUpperCase()}</span>
+            )}
+            {board.board_theme === "empiredrop" && (
+              <span className="kadm-badge kadm-badge--info">IRL Theme</span>
             )}
             <span className="kadm-badge kadm-badge--muted">{partnerLabel(board.partner)}</span>
             {board.api_provider ? (
@@ -2200,6 +2215,9 @@ export function LeaderboardsTab({
                           ) {
                             setCfgPartnerUrl(meta.defaultSignupUrl);
                           }
+                          if (next === "empiredrop" && cfgBoardTheme === "zeus") {
+                            setCfgBoardTheme("empiredrop");
+                          }
                         }
                       } else {
                         setCfgApiSyncEnabled(false);
@@ -2379,6 +2397,20 @@ export function LeaderboardsTab({
                   <h3 className="kadm-panel__title">Collector Avatars &amp; Ranking Rules</h3>
                 </div>
                 <div className="kadm-stack-sm">
+                  <label className="kadm-field">
+                    <span className="kadm-field__label">Leaderboard Theme</span>
+                    <select
+                      className="kadm-select"
+                      value={cfgBoardTheme}
+                      onChange={(e) =>
+                        setCfgBoardTheme(normalizeAdminBoardTheme(e.target.value))
+                      }
+                    >
+                      <option value="zeus">Olympus / 500 Casino (Default)</option>
+                      <option value="empiredrop">EmpireDrop IRL Cases (Purple)</option>
+                    </select>
+                  </label>
+
                   <label className="kadm-field">
                     <span className="kadm-field__label">Player Avatar Style</span>
                     <select
@@ -2748,6 +2780,18 @@ export function LeaderboardsTab({
             </label>
 
             <label className="kadm-field">
+              <span className="kadm-field__label">Leaderboard Theme</span>
+              <select
+                className="kadm-select"
+                value={newBoardTheme}
+                onChange={(e) => setNewBoardTheme(normalizeAdminBoardTheme(e.target.value))}
+              >
+                <option value="zeus">Olympus / 500 Casino (Default)</option>
+                <option value="empiredrop">EmpireDrop IRL Cases (Purple)</option>
+              </select>
+            </label>
+
+            <label className="kadm-field">
               <span className="kadm-field__label">Avatar Style</span>
               <select
                 className="kadm-select"
@@ -2915,6 +2959,9 @@ export function LeaderboardsTab({
                         newPartnerUrl.trim() === "https://stake.com/?c=KDEENOFF"
                       ) {
                         setNewPartnerUrl(meta.defaultSignupUrl);
+                      }
+                      if (next === "empiredrop" && newBoardTheme === "zeus") {
+                        setNewBoardTheme("empiredrop");
                       }
                     }
                   }
@@ -3096,6 +3143,9 @@ export function LeaderboardsTab({
                       )}
                       {b.badge?.trim() && (
                         <span className="kadm-badge kadm-badge--info">{b.badge.trim().toUpperCase()}</span>
+                      )}
+                      {b.board_theme === "empiredrop" && (
+                        <span className="kadm-badge kadm-badge--info">IRL Theme</span>
                       )}
                       <span className="kadm-badge kadm-badge--muted">{partnerLabel(b.partner)}</span>
                       {b.show_in_drawer !== 0 && (

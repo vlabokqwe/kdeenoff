@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 360" width="1400" height="360" role="img" aria-label="EmpireDrop">
+  <defs>
+    <linearGradient id="ed-drop-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e9d5ff"/>
+      <stop offset="48%" stop-color="#a855f7"/>
+      <stop offset="100%" stop-color="#6d28d9"/>
+    </linearGradient>
+    <linearGradient id="ed-crown-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="55%" stop-color="#facc15"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+    <linearGradient id="ed-text-empire" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="70%" stop-color="#f3e8ff"/>
+      <stop offset="100%" stop-color="#ddd6fe"/>
+    </linearGradient>
+    <linearGradient id="ed-text-drop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f3e8ff"/>
+      <stop offset="42%" stop-color="#c084fc"/>
+      <stop offset="100%" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Crowned Drop Emblem -->
+  <g transform="translate(18, 22)">
+    <!-- 3D shadow silhouette -->
+    <g transform="translate(0, 12)">
+      <path d="M126 62 C164 116 206 164 206 218 C206 266 170 302 126 302 C82 302 46 266 46 218 C46 164 88 116 126 62 Z"
+            fill="#120726" stroke="#120726" stroke-width="18" stroke-linejoin="round"/>
+      <path d="M74 64 L64 18 L100 42 L126 8 L152 42 L188 18 L178 64 Z"
+            fill="#120726" stroke="#120726" stroke-width="16" stroke-linejoin="round"/>
+    </g>
+    <!-- Crown -->
+    <path d="M74 64 L64 18 L100 42 L126 8 L152 42 L188 18 L178 64 Z"
+          fill="url(#ed-crown-grad)" stroke="#1b0938" stroke-width="11" stroke-linejoin="round"/>
+    <circle cx="64" cy="18" r="7" fill="#fef08a" stroke="#1b0938" stroke-width="5"/>
+    <circle cx="126" cy="8" r="8" fill="#fef08a" stroke="#1b0938" stroke-width="5"/>
+    <circle cx="188" cy="18" r="7" fill="#fef08a" stroke="#1b0938" stroke-width="5"/>
+    <!-- Drop body -->
+    <path d="M126 64 C164 118 206 166 206 218 C206 266 170 302 126 302 C82 302 46 266 46 218 C46 166 88 118 126 64 Z"
+          fill="url(#ed-drop-grad)" stroke="#1b0938" stroke-width="14" stroke-linejoin="round"/>
+    <!-- Inner specular highlight + faceted diamond core -->
+    <path d="M104 128 C84 158 72 186 72 214 C72 238 84 256 100 268"
+          fill="none" stroke="#f5d0fe" stroke-width="11" stroke-linecap="round" opacity="0.72"/>
+    <polygon points="126,154 158,204 126,254 94,204"
+             fill="#f3e8ff" opacity="0.28" stroke="#fae8ff" stroke-width="5" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Typography: EMPIREDROP (3D dark outline + gradient fill) -->
+  <g font-family="'Rubik', 'Arial Black', sans-serif" font-weight="900" font-size="152" letter-spacing="-4">
+    <!-- Extruded shadow -->
+    <text x="256" y="246" fill="#120726" stroke="#120726" stroke-width="24" stroke-linejoin="round" paint-order="stroke fill">EMPIREDROP</text>
+    <!-- Top crisp fill -->
+    <text x="256" y="232" stroke="#1b0938" stroke-width="16" stroke-linejoin="round" paint-order="stroke fill">
+      <tspan fill="url(#ed-text-empire)">EMPIRE</tspan><tspan fill="url(#ed-text-drop)">DROP</tspan>
+    </text>
+  </g>
+</svg>

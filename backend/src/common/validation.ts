@@ -2,6 +2,14 @@
  * Tiny, dependency-free validators.
  */
 
+export type BoardTheme = "zeus" | "empiredrop";
+
+export function normalizeBoardTheme(raw: unknown): BoardTheme {
+  const v = String(raw ?? "").trim().toLowerCase();
+  if (v === "empiredrop" || v === "irl" || v === "purple") return "empiredrop";
+  return "zeus";
+}
+
 export function isString(v: unknown): v is string {
   return typeof v === "string";
 }

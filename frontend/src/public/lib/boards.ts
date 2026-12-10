@@ -3,7 +3,7 @@
  * and the countdown / money formatting used across the site.
  */
 import { site } from "../../shared/site";
-import type { Board, SiteSettings } from "./types";
+import type { Board, BoardTheme, SiteSettings } from "./types";
 
 const BOARDS_TTL_MS = 15_000;
 let boardsCache: { at: number; promise: Promise<Board[]> } | null = null;
@@ -21,6 +21,10 @@ export function defaultSiteSettings(): SiteSettings {
     kick_channel: site.kickChannel,
     kick_url: site.kickUrl,
     telegram_url: site.telegramUrl,
+    home_card_500_hidden: "0",
+    home_card_empiredrop_hidden: "0",
+    empiredrop_signup_url: site.partners[1]?.url || "https://empiredrop.com/r/KDEENOFF",
+    empiredrop_promo_code: "",
   };
 }
 
@@ -59,6 +63,15 @@ export function fetchSiteSettings(): Promise<SiteSettings> {
           kick_channel: raw.kick_channel?.trim() || defaults.kick_channel,
           kick_url: raw.kick_url?.trim() || defaults.kick_url,
           telegram_url: raw.telegram_url?.trim() || defaults.telegram_url,
+          home_card_500_hidden:
+            raw.home_card_500_hidden === "1" || raw.home_card_500_hidden === "true" ? "1" : "0",
+          home_card_empiredrop_hidden:
+            raw.home_card_empiredrop_hidden === "1" || raw.home_card_empiredrop_hidden === "true"
+              ? "1"
+              : "0",
+          empiredrop_signup_url:
+            raw.empiredrop_signup_url?.trim() || defaults.empiredrop_signup_url,
+          empiredrop_promo_code: raw.empiredrop_promo_code?.trim() || "",
         };
       })
       .catch(() => defaults);
@@ -100,11 +113,18 @@ export function fetchHistoryBoards(): Promise<Board[]> {
 }
 
 /** Partners that have their own card art + colours. Everything else is "generic". */
-const THEMES = new Set(["stake"]);
+const THEMES = new Set(["stake", "empiredrop"]);
+
+export function normalizeBoardTheme(raw: unknown): BoardTheme {
+  const v = String(raw ?? "").trim().toLowerCase();
+  if (v === "empiredrop" || v === "irl" || v === "purple") return "empiredrop";
+  return "zeus";
+}
 
 export function partnerTheme(partner: unknown): string {
   const key = String(partner || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
   if (!key || key === "500" || key === "500casino") return "stake";
+  if (key === "empiredrop" || key === "empire") return "empiredrop";
   return THEMES.has(key) ? key : "generic";
 }
 

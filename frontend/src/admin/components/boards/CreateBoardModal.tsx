@@ -62,6 +62,7 @@ function CreateBoardForm({ onClose }: { onClose: () => void }) {
   const [startsDefault] = useState(() => localISO(Date.now()));
   const [endsDefault] = useState(() => localISO(Date.now() + 30 * DAY_MS));
   const [apiProvider, setApiProvider] = useState("");
+  const [boardTheme, setBoardTheme] = useState<"zeus" | "empiredrop">("zeus");
 
   const onSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -85,6 +86,7 @@ function CreateBoardForm({ onClose }: { onClose: () => void }) {
       starts_at: startsAt,
       ends_at: endsAt,
       avatar_style: fd.get("avatar_style"),
+      board_theme: boardTheme,
       show_in_drawer: fd.get("show_in_drawer") === "1",
       show_on_home: fd.get("show_on_home") === "1",
       hidden: fd.get("hidden") === "1",
@@ -216,6 +218,20 @@ function CreateBoardForm({ onClose }: { onClose: () => void }) {
 
         <div className="admin-form-grid">
           <div className="admin-form-group">
+            <label className="admin-form-label">Leaderboard theme</label>
+            <select
+              name="board_theme"
+              className="admin-select"
+              value={boardTheme}
+              onChange={(e) =>
+                setBoardTheme(e.target.value === "empiredrop" ? "empiredrop" : "zeus")
+              }
+            >
+              <option value="zeus">Olympus / 500 Casino (Default)</option>
+              <option value="empiredrop">EmpireDrop IRL Cases (Purple)</option>
+            </select>
+          </div>
+          <div className="admin-form-group">
             <label className="admin-form-label">Avatar style</label>
             <select name="avatar_style" className="admin-select" defaultValue="kdeenoff">
               <option value="kdeenoff">KDeenOff Monkey Drops (auto)</option>
@@ -225,6 +241,9 @@ function CreateBoardForm({ onClose }: { onClose: () => void }) {
               <option value="none">No avatars</option>
             </select>
           </div>
+        </div>
+
+        <div className="admin-form-grid">
           <div className="admin-form-group">
             <label>
               <input type="checkbox" name="show_in_drawer" value="1" defaultChecked />{" "}
@@ -255,7 +274,13 @@ function CreateBoardForm({ onClose }: { onClose: () => void }) {
               name="api_provider"
               className="admin-select"
               value={apiProvider}
-              onChange={(e) => setApiProvider(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setApiProvider(next);
+                if (next === "empiredrop" && boardTheme === "zeus") {
+                  setBoardTheme("empiredrop");
+                }
+              }}
             >
               <option value="">Manual / CSV (No API)</option>
               <option value="empiredrop">EmpireDrop (empiredrop.com)</option>

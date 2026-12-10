@@ -16,12 +16,13 @@ import {
   formatRaceWindowUtc,
   money,
   moneyShort,
+  normalizeBoardTheme,
   partnerLabel,
   partnerTheme,
   slugFromPath,
 } from "../lib/boards";
 import { reduceMotion } from "../lib/format";
-import type { Board, BoardDetail, BoardPlayer, SiteSettings } from "../lib/types";
+import type { Board, BoardDetail, BoardPlayer, BoardTheme, SiteSettings } from "../lib/types";
 import { NotFoundPage } from "../pages/NotFoundPage";
 import { useSession } from "../state/session";
 import { useUi } from "../state/ui";
@@ -223,6 +224,129 @@ function ZeusAvatarFallback() {
         strokeLinejoin="round"
       />
       <path d="M48,55 H80 L75,64 H53 Z" fill="#2a0d0e" />
+    </svg>
+  );
+}
+
+function EmpireCrownIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 32 28"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M4,22 L2,8 L10,14 L16,4 L22,14 L30,8 L28,22 Z"
+        fill="#c084fc"
+        stroke="#1b0938"
+        strokeWidth={2.4}
+        strokeLinejoin="round"
+      />
+      <rect x="4" y="21" width="24" height="4" rx="1.5" fill="#f3e8ff" stroke="#1b0938" strokeWidth={2} />
+      <circle cx="16" cy="4" r="2.2" fill="#fde047" />
+    </svg>
+  );
+}
+
+function EmpireBoxSprig({
+  className,
+  mirrored = false,
+  tone = "gold",
+}: {
+  className?: string;
+  mirrored?: boolean;
+  tone?: "gold" | "silver" | "bronze" | "purple";
+}) {
+  const fill =
+    tone === "silver"
+      ? { main: "#e2e8f0", hi: "#ffffff" }
+      : tone === "bronze"
+        ? { main: "#f59e0b", hi: "#fde68a" }
+        : tone === "purple"
+          ? { main: "#c084fc", hi: "#f3e8ff" }
+          : { main: "#facc15", hi: "#fef08a" };
+
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 40 34"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <g transform={mirrored ? "translate(40, 0) scale(-1, 1)" : undefined}>
+        <polygon
+          points="20,4 32,17 20,30 8,17"
+          fill={fill.main}
+          stroke="#1b0938"
+          strokeWidth={2.4}
+          strokeLinejoin="round"
+        />
+        <polygon points="20,8 27,17 20,25 13,17" fill={fill.hi} opacity="0.82" />
+        <path d="M5,9 L8,13 M3,23 L7,21" stroke={fill.hi} strokeWidth={2.2} strokeLinecap="round" />
+      </g>
+    </svg>
+  );
+}
+
+function EmpireDropMarquee({
+  label,
+  tone = "gold",
+  withCrown = false,
+}: {
+  label: string;
+  tone?: "gold" | "silver" | "bronze" | "purple";
+  withCrown?: boolean;
+}) {
+  return (
+    <div className={`zeus-marquee empire-marquee zeus-marquee--${tone}`} aria-hidden="true">
+      <EmpireBoxSprig className="zeus-marquee__sprig zeus-marquee__sprig--l" tone={tone} />
+      {withCrown && <EmpireCrownIcon className="zeus-marquee__bolt zeus-marquee__bolt--l" />}
+      <span className="zeus-marquee__word">
+        <span className="zeus-marquee__word-stroke" aria-hidden="true">
+          {label}
+        </span>
+        <span className="zeus-marquee__word-fill">{label}</span>
+      </span>
+      {withCrown && <EmpireCrownIcon className="zeus-marquee__bolt zeus-marquee__bolt--r" />}
+      <EmpireBoxSprig
+        className="zeus-marquee__sprig zeus-marquee__sprig--r"
+        mirrored
+        tone={tone}
+      />
+    </div>
+  );
+}
+
+function EmpireVaultCap({ wide = false }: { wide?: boolean }) {
+  return (
+    <div className={`empire-cap${wide ? " empire-cap--wide" : ""}`} aria-hidden="true">
+      <span className="empire-cap__rail" />
+      <span className="empire-cap__glow" />
+      <span className="empire-cap__trim" />
+    </div>
+  );
+}
+
+function EmpireAvatarFallback() {
+  return (
+    <svg
+      className="podium__avatar-fallback"
+      viewBox="0 0 128 128"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="64" cy="64" r="61" fill="#231247" stroke="#120726" strokeWidth={4.5} />
+      <circle cx="64" cy="64" r="50" fill="#170b33" stroke="#8b5cf6" strokeWidth={2.8} />
+      <path
+        d="M64,34 C76,52 90,66 90,82 C90,96 78,106 64,106 C50,106 38,96 38,82 C38,66 52,52 64,34 Z"
+        fill="#a855f7"
+        stroke="#120726"
+        strokeWidth={3.8}
+        strokeLinejoin="round"
+      />
+      <path d="M48,34 L45,19 L57,27 L64,15 L71,27 L83,19 L80,34 Z" fill="#facc15" stroke="#120726" strokeWidth={3} strokeLinejoin="round" />
+      <polygon points="64,61 75,78 64,95 53,78" fill="#f3e8ff" opacity="0.4" />
     </svg>
   );
 }
@@ -501,6 +625,7 @@ export interface LeaderboardShellProps {
   podiumArt?: boolean;
   zeusTheme?: boolean;
   onNotFoundChange?: (notFound: boolean) => void;
+  onBoardThemeChange?: (theme: BoardTheme) => void;
 }
 
 export function LeaderboardShell({
@@ -513,6 +638,7 @@ export function LeaderboardShell({
   podiumArt = false,
   zeusTheme = false,
   onNotFoundChange,
+  onBoardThemeChange,
 }: LeaderboardShellProps) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -736,37 +862,78 @@ export function LeaderboardShell({
   };
 
   const defaultPartner = site.partners[0];
-  const liveSitePromoCode =
-    siteSettings.promo_code?.trim() ||
-    (defaultPartner ? partnerCode(defaultPartner) : site.promoCode);
-  const promoCode = board?.promo_code?.trim() || liveSitePromoCode;
-  const { copied, copy } = useCopy(promoCode);
+  const empirePartnerConfig = site.partners.find((p) => p.id === "empiredrop");
+  const previewBoard =
+    board ||
+    switcherBoards.find((b) => b.slug === activeSlug) ||
+    boards.find((b) => b.slug === activeSlug);
+  const activeBoardTheme: BoardTheme = zeusTheme
+    ? normalizeBoardTheme(previewBoard?.board_theme)
+    : "zeus";
+  const isEmpireTheme = zeusTheme && activeBoardTheme === "empiredrop";
 
-  const theme = board ? partnerTheme(board.partner) : "stake";
-  const partnerCtaLabel = board
-    ? partnerLabel(board.partner)
-    : partnerLabel(siteSettings.partner_name || defaultPartner?.name);
+  useEffect(() => {
+    onBoardThemeChange?.(activeBoardTheme);
+  }, [activeBoardTheme, onBoardThemeChange]);
+
   const partnerRawKey = String(board?.partner || "")
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "");
+  const isEmpirePartner =
+    partnerRawKey === "empiredrop" ||
+    partnerRawKey === "empire" ||
+    (isEmpireTheme && !board?.partner);
   const is500Partner =
-    !partnerRawKey ||
-    partnerRawKey === "stake" ||
-    partnerRawKey === "500" ||
-    partnerRawKey === "500casino";
+    !isEmpirePartner &&
+    (!partnerRawKey ||
+      partnerRawKey === "stake" ||
+      partnerRawKey === "500" ||
+      partnerRawKey === "500casino");
+
+  const liveSitePromoCode =
+    siteSettings.promo_code?.trim() ||
+    (defaultPartner ? partnerCode(defaultPartner) : site.promoCode);
+  const promoCode =
+    board?.promo_code?.trim() ||
+    (isEmpirePartner ? siteSettings.empiredrop_promo_code?.trim() || liveSitePromoCode : liveSitePromoCode);
+  const { copied, copy } = useCopy(promoCode);
+
+  const theme = board
+    ? partnerTheme(board.partner)
+    : isEmpireTheme
+      ? "empiredrop"
+      : "stake";
+  const partnerCtaLabel = board?.partner
+    ? partnerLabel(board.partner)
+    : isEmpireTheme
+      ? "EmpireDrop"
+      : partnerLabel(siteSettings.partner_name || defaultPartner?.name);
   const signupHref =
     board?.partner_signup_url ||
-    siteSettings.partner_signup_url ||
-    defaultPartner?.url ||
-    "#";
+    (isEmpirePartner
+      ? siteSettings.empiredrop_signup_url || empirePartnerConfig?.url || "https://empiredrop.com/r/KDEENOFF"
+      : siteSettings.partner_signup_url || defaultPartner?.url || "#");
   const poolShort = board ? moneyShort(board.prize_pool_cents) : "$—";
 
   const zeusCardBg = useImgReady(
-    zeusTheme && !collapse ? "/img/partners/zeus-card-bg.webp" : undefined,
+    zeusTheme && !collapse
+      ? isEmpireTheme
+        ? "/img/partners/empiredrop-card-bg.webp"
+        : "/img/partners/zeus-card-bg.webp"
+      : undefined,
   );
   const zeusWordmark = useImgReady(
-    zeusTheme && !collapse && is500Partner ? "/img/partners/500-wordmark-zeus.webp" : undefined,
+    zeusTheme && !collapse
+      ? isEmpirePartner
+        ? "/img/partners/empiredrop-wordmark.webp"
+        : is500Partner
+          ? "/img/partners/500-wordmark-zeus.webp"
+          : undefined
+      : undefined,
+  );
+  const empireMascotImg = useImgReady(
+    isEmpireTheme && !collapse ? "/img/partners/empiredrop-irl-showcase.webp" : undefined,
   );
 
   useEffect(() => {
@@ -804,6 +971,7 @@ export function LeaderboardShell({
   const rootClasses = [
     "lb",
     zeusTheme ? "lb--zeus" : "",
+    isEmpireTheme ? "lb--empiredrop" : "",
     loading ? "is-loading" : "",
     hasRows ? "has-rows" : "",
     collapse ? "is-collapsed" : "",
@@ -860,7 +1028,7 @@ export function LeaderboardShell({
                 style={{ "--i": index } as CSSProperties}
               >
                 <span className="lb-row__rank">
-                  {zeusTheme && (
+                  {zeusTheme && !isEmpireTheme && (
                     <span className="lb-row__glyph" aria-hidden="true">
                       {ZEUS_REEL_GLYPHS[index % ZEUS_REEL_GLYPHS.length]}
                     </span>
@@ -880,6 +1048,8 @@ export function LeaderboardShell({
                             lazy
                             onBroken={markBrokenAvatar}
                           />
+                        ) : isEmpireTheme ? (
+                          <EmpireAvatarFallback />
                         ) : (
                           <ZeusAvatarFallback />
                         )}
@@ -942,6 +1112,7 @@ export function LeaderboardShell({
       data-lb-switcher={switcher ? "" : undefined}
       data-lb-collapse={collapse ? "" : undefined}
       data-partner={theme}
+      data-board-theme={activeBoardTheme}
     >
       <header className="lb__intro section-head">
         <Heading className="title">
@@ -1189,25 +1360,38 @@ export function LeaderboardShell({
                 {zeusTheme ? (
                   <div className="podium__pedestal">
                     <div className="podium__cap" aria-hidden="true">
-                      <ZeusSlotMarquee label={ZEUS_PODIUM_BADGE[rank]} tone={podiumTone} />
-                      <ZeusArchitrave />
+                      {isEmpireTheme ? (
+                        <>
+                          <EmpireDropMarquee label={ZEUS_PODIUM_BADGE[rank]} tone={podiumTone} />
+                          <EmpireVaultCap />
+                        </>
+                      ) : (
+                        <>
+                          <ZeusSlotMarquee label={ZEUS_PODIUM_BADGE[rank]} tone={podiumTone} />
+                          <ZeusArchitrave />
+                        </>
+                      )}
                     </div>
                     <div className="podium__body">
                       <span className="podium__pilaster podium__pilaster--l" aria-hidden="true" />
                       <div className="podium__chamber">
                         <div className="podium__hero-cell">
-                          <span
-                            className="podium__cell-glyph podium__cell-glyph--tl"
-                            aria-hidden="true"
-                          >
-                            {ZEUS_REEL_GLYPHS[(rank - 1) % ZEUS_REEL_GLYPHS.length]}
-                          </span>
-                          <span
-                            className="podium__cell-glyph podium__cell-glyph--tr"
-                            aria-hidden="true"
-                          >
-                            {ZEUS_REEL_GLYPHS[(rank + 1) % ZEUS_REEL_GLYPHS.length]}
-                          </span>
+                          {!isEmpireTheme && (
+                            <>
+                              <span
+                                className="podium__cell-glyph podium__cell-glyph--tl"
+                                aria-hidden="true"
+                              >
+                                {ZEUS_REEL_GLYPHS[(rank - 1) % ZEUS_REEL_GLYPHS.length]}
+                              </span>
+                              <span
+                                className="podium__cell-glyph podium__cell-glyph--tr"
+                                aria-hidden="true"
+                              >
+                                {ZEUS_REEL_GLYPHS[(rank + 1) % ZEUS_REEL_GLYPHS.length]}
+                              </span>
+                            </>
+                          )}
                           {showPodiumAvatar && (
                             <div className="podium__crest">
                               <div className="podium__avatar-ring">
@@ -1221,6 +1405,8 @@ export function LeaderboardShell({
                                     dataPodium
                                     onBroken={markBrokenAvatar}
                                   />
+                                ) : isEmpireTheme ? (
+                                  <EmpireAvatarFallback />
                                 ) : (
                                   <ZeusAvatarFallback />
                                 )}
@@ -1352,7 +1538,7 @@ export function LeaderboardShell({
         <article
           className="zeus-partner-card"
           data-partner={theme}
-          hidden={Boolean(board && !board.partner_signup_url && !defaultPartner?.url)}
+          hidden={Boolean(board && !board.partner_signup_url && !signupHref)}
         >
           <div className="zeus-partner-card__stage">
             {!zeusCardBg.ready && (
@@ -1361,7 +1547,7 @@ export function LeaderboardShell({
             <img
               ref={zeusCardBg.ref}
               className={`zeus-partner-card__bg${!zeusCardBg.ready ? " is-media-pending" : ""}`}
-              src="/img/partners/zeus-card-bg.webp"
+              src={isEmpireTheme ? "/img/partners/empiredrop-card-bg.webp" : "/img/partners/zeus-card-bg.webp"}
               alt=""
               width={2200}
               height={1228}
@@ -1369,11 +1555,27 @@ export function LeaderboardShell({
               onLoad={zeusCardBg.onLoad}
               onError={zeusCardBg.onError}
             />
-            <ZeusPartnerMascot />
+            {isEmpireTheme ? (
+              <div className="zeus-partner-card__mascot zeus-partner-card__mascot--irl" aria-hidden="true">
+                <img
+                  ref={empireMascotImg.ref}
+                  className={!empireMascotImg.ready ? "is-media-pending" : undefined}
+                  src="/img/partners/empiredrop-irl-showcase.webp"
+                  alt=""
+                  width={1206}
+                  height={1300}
+                  decoding="async"
+                  onLoad={empireMascotImg.onLoad}
+                  onError={empireMascotImg.onError}
+                />
+              </div>
+            ) : (
+              <ZeusPartnerMascot />
+            )}
 
             <div className="zeus-partner-card__copy">
               <h3 className="zeus-partner-card__name">
-                {is500Partner ? (
+                {isEmpirePartner || is500Partner ? (
                   <>
                     {!zeusWordmark.ready && (
                       <i className="zeus-partner-card__wordmark-skel skel" aria-hidden="true" />
@@ -1381,10 +1583,14 @@ export function LeaderboardShell({
                     <img
                       ref={zeusWordmark.ref}
                       className={!zeusWordmark.ready ? "is-media-pending" : undefined}
-                      src="/img/partners/500-wordmark-zeus.webp"
+                      src={
+                        isEmpirePartner
+                          ? "/img/partners/empiredrop-wordmark.webp"
+                          : "/img/partners/500-wordmark-zeus.webp"
+                      }
                       alt={partnerCtaLabel}
-                      width={1428}
-                      height={1011}
+                      width={isEmpirePartner ? 1246 : 1428}
+                      height={isEmpirePartner ? 350 : 1011}
                       decoding="async"
                       onLoad={zeusWordmark.onLoad}
                       onError={zeusWordmark.onError}
@@ -1437,8 +1643,17 @@ export function LeaderboardShell({
       {zeusTheme ? (
         <div className="lb__table lb-temple" hidden={hideZeusTable}>
           <div className="lb-temple__cap" aria-hidden="true">
-            <ZeusSlotMarquee label="RANKINGS" tone="gold" withBolts />
-            <ZeusArchitrave wide />
+            {isEmpireTheme ? (
+              <>
+                <EmpireDropMarquee label="RANKINGS" tone="purple" withCrown />
+                <EmpireVaultCap wide />
+              </>
+            ) : (
+              <>
+                <ZeusSlotMarquee label="RANKINGS" tone="gold" withBolts />
+                <ZeusArchitrave wide />
+              </>
+            )}
           </div>
           <div className="lb-temple__frame">
             <span className="lb-temple__pillar lb-temple__pillar--l" aria-hidden="true" />

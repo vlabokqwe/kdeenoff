@@ -63,6 +63,7 @@ function BoardEditorPage({ slug }: { slug: string }) {
       starts_at: startsAt ?? undefined,
       ends_at: endsAt,
       avatar_style: fd.get("avatar_style"),
+      board_theme: String(fd.get("board_theme") || "zeus"),
       show_in_drawer: checked("show_in_drawer") ? 1 : 0,
       show_on_home: checked("show_on_home") ? 1 : 0,
       hidden: checked("hidden") ? 1 : 0,

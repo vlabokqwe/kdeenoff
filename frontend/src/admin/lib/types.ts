@@ -14,6 +14,7 @@ export interface Board {
   archived?: number | null;
   player_count?: number | null;
   avatar_style?: string | null;
+  board_theme?: string | null;
   badge?: string | null;
   promo_code?: string | null;
   sort_order?: number | null;

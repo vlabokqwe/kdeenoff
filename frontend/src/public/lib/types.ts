@@ -20,6 +20,8 @@ export interface Account {
   isStreamer?: boolean;
 }
 
+export type BoardTheme = "zeus" | "empiredrop";
+
 export interface Board {
   slug: string;
   title?: string;
@@ -27,6 +29,7 @@ export interface Board {
   partner?: string;
   partner_signup_url?: string;
   avatar_style?: string;
+  board_theme?: BoardTheme | string;
   prize_pool_cents?: number;
   starts_at?: number;
   ends_at?: number;
@@ -46,6 +49,10 @@ export interface SiteSettings {
   kick_channel: string;
   kick_url: string;
   telegram_url: string;
+  home_card_500_hidden: string;
+  home_card_empiredrop_hidden: string;
+  empiredrop_signup_url: string;
+  empiredrop_promo_code: string;
 }
 
 export interface BoardPlayer {

@@ -34,13 +34,19 @@ export function SiteSettingsPage() {
     const form = formRef.current;
     if (!form) return;
     const fd = new FormData(form);
+    const checked = (name: string) =>
+      (form.elements.namedItem(name) as HTMLInputElement | null)?.checked ? "1" : "0";
+    const payload: Record<string, string> = {};
+    for (const [k, v] of fd.entries()) {
+      payload[k] = String(v);
+    }
+    payload.home_card_500_hidden = checked("home_card_500_hidden");
+    payload.home_card_empiredrop_hidden = checked("home_card_empiredrop_hidden");
     try {
-      for (const [k, v] of fd.entries()) {
-        await api("/api/admin/site", {
-          method: "POST",
-          body: JSON.stringify({ key: k, value: String(v) }),
-        });
-      }
+      await api("/api/admin/site", {
+        method: "PUT",
+        body: JSON.stringify({ settings: payload }),
+      });
       showStatus("Site settings saved ✓");
     } catch (err) {
       showStatus(`Error: ${errorMessage(err)}`, "error");
@@ -139,6 +145,61 @@ export function SiteSettingsPage() {
                 className="admin-input"
                 defaultValue={settings?.telegram_url || "https://t.me/kdeenoff"}
               />
+            </div>
+          </div>
+
+          <hr />
+
+          <div className="admin-form-grid">
+            <div className="admin-form-group">
+              <label className="admin-form-label">EmpireDrop referral link</label>
+              <input
+                type="url"
+                name="empiredrop_signup_url"
+                className="admin-input"
+                defaultValue={settings?.empiredrop_signup_url || "https://empiredrop.com/r/KDEENOFF"}
+              />
+            </div>
+            <div className="admin-form-group">
+              <label className="admin-form-label">EmpireDrop promo code (optional)</label>
+              <input
+                type="text"
+                name="empiredrop_promo_code"
+                className="admin-input"
+                placeholder="KDEENOFF (blank = channel code)"
+                defaultValue={settings?.empiredrop_promo_code || ""}
+              />
+            </div>
+          </div>
+
+          <div className="admin-form-grid">
+            <div className="admin-form-group">
+              <label>
+                <input
+                  type="checkbox"
+                  name="home_card_500_hidden"
+                  value="1"
+                  defaultChecked={
+                    settings?.home_card_500_hidden === "1" ||
+                    settings?.home_card_500_hidden === "true"
+                  }
+                />{" "}
+                <strong>Hide 500 Casino card on homepage</strong>
+              </label>
+            </div>
+            <div className="admin-form-group">
+              <label>
+                <input
+                  type="checkbox"
+                  name="home_card_empiredrop_hidden"
+                  value="1"
+                  defaultChecked={
+                    settings?.home_card_empiredrop_hidden === "1" ||
+                    settings?.home_card_empiredrop_hidden === "true"
+                  }
+                />{" "}
+                <strong>Hide EmpireDrop (IRL Items) card on homepage</strong>
+              </label>
             </div>
           </div>
         </form>

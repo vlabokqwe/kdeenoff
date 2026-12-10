@@ -17,6 +17,7 @@ import m0016 from "../migrations/0016_raffle_winners_history.sql";
 import m0017 from "../migrations/0017_raffle_spin_duration_ms.sql";
 import m0018 from "../migrations/0018_partner_username_and_raffle_bans.sql";
 import m0019 from "../migrations/0019_leaderboard_partner_api_sync.sql";
+import m0020 from "../migrations/0020_leaderboard_theme_and_home_cards.sql";
 import type { CfD1Database } from "./d1-database";
 
 const D1_MIGRATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS d1_migrations(
@@ -45,6 +46,7 @@ const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0017_raffle_spin_duration_ms.sql", sql: m0017 },
   { name: "0018_partner_username_and_raffle_bans.sql", sql: m0018 },
   { name: "0019_leaderboard_partner_api_sync.sql", sql: m0019 },
+  { name: "0020_leaderboard_theme_and_home_cards.sql", sql: m0020 },
 ];
 
 /**

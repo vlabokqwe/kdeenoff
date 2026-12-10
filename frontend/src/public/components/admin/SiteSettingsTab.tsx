@@ -79,7 +79,13 @@ const KNOWN_FIELDS: {
   },
 ];
 
-const KNOWN_KEY_SET = new Set(KNOWN_FIELDS.map((f) => f.key));
+const KNOWN_KEY_SET = new Set([
+  ...KNOWN_FIELDS.map((f) => f.key),
+  "home_card_500_hidden",
+  "home_card_empiredrop_hidden",
+  "empiredrop_signup_url",
+  "empiredrop_promo_code",
+]);
 
 export function SiteSettingsTab({ notify, onChanged }: SiteSettingsTabProps) {
   const [original, setOriginal] = useState<SiteSettingsMap>({});
@@ -100,6 +106,18 @@ export function SiteSettingsTab({ notify, onChanged }: SiteSettingsTabProps) {
       for (const field of KNOWN_FIELDS) {
         map[field.key] = incoming[field.key] ?? field.fallback;
       }
+      map.home_card_500_hidden =
+        incoming.home_card_500_hidden === "1" || incoming.home_card_500_hidden === "true"
+          ? "1"
+          : "0";
+      map.home_card_empiredrop_hidden =
+        incoming.home_card_empiredrop_hidden === "1" ||
+        incoming.home_card_empiredrop_hidden === "true"
+          ? "1"
+          : "0";
+      map.empiredrop_signup_url =
+        incoming.empiredrop_signup_url ?? "https://empiredrop.com/r/KDEENOFF";
+      map.empiredrop_promo_code = incoming.empiredrop_promo_code ?? "";
       for (const [k, v] of Object.entries(incoming)) {
         if (!(k in map)) map[k] = String(v ?? "");
       }
@@ -270,6 +288,86 @@ export function SiteSettingsTab({ notify, onChanged }: SiteSettingsTabProps) {
             </div>
           </section>
         ))}
+
+        <section className="kadm-card kadm-panel">
+          <div className="kadm-panel__head">
+            <div>
+              <h3 className="kadm-panel__title">Homepage Partner Cards</h3>
+              <p className="kadm-panel__sub">
+                Choose which partner bonus cards are shown on the home page and configure EmpireDrop referral details.
+              </p>
+            </div>
+          </div>
+          <div className="kadm-form-grid">
+            <label className="kadm-switch-row">
+              <div>
+                <strong>Hide 500 Casino card on homepage</strong>
+                <span className="kadm-field__hint">
+                  Check to hide the 500 Casino card from the homepage bonus section.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.home_card_500_hidden === "1"}
+                onChange={(e) => setField("home_card_500_hidden", e.target.checked ? "1" : "0")}
+              />
+            </label>
+
+            <label className="kadm-switch-row">
+              <div>
+                <strong>Hide EmpireDrop (IRL Items) card on homepage</strong>
+                <span className="kadm-field__hint">
+                  Check to hide the purple EmpireDrop IRL card from the homepage bonus section.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={draft.home_card_empiredrop_hidden === "1"}
+                onChange={(e) =>
+                  setField("home_card_empiredrop_hidden", e.target.checked ? "1" : "0")
+                }
+              />
+            </label>
+
+            <label className="kadm-field">
+              <span className="kadm-field__label">
+                <span>EmpireDrop Referral URL</span>
+                {(original.empiredrop_signup_url ?? "") !== (draft.empiredrop_signup_url ?? "") && (
+                  <span className="kadm-badge kadm-badge--warn">Modified</span>
+                )}
+              </span>
+              <input
+                type="url"
+                className="kadm-input"
+                placeholder="https://empiredrop.com/r/KDEENOFF"
+                value={draft.empiredrop_signup_url ?? ""}
+                onChange={(e) => setField("empiredrop_signup_url", e.target.value)}
+              />
+              <span className="kadm-field__hint">
+                Destination opened by the EmpireDrop claim button.
+              </span>
+            </label>
+
+            <label className="kadm-field">
+              <span className="kadm-field__label">
+                <span>EmpireDrop Promo Code (Optional)</span>
+                {(original.empiredrop_promo_code ?? "") !== (draft.empiredrop_promo_code ?? "") && (
+                  <span className="kadm-badge kadm-badge--warn">Modified</span>
+                )}
+              </span>
+              <input
+                type="text"
+                className="kadm-input"
+                placeholder="KDEENOFF (blank = channel code)"
+                value={draft.empiredrop_promo_code ?? ""}
+                onChange={(e) => setField("empiredrop_promo_code", e.target.value)}
+              />
+              <span className="kadm-field__hint">
+                Leave blank to reuse the global channel promo code.
+              </span>
+            </label>
+          </div>
+        </section>
 
         {/* Custom Key-Value Store */}
         <section className="kadm-card kadm-panel">

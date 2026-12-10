@@ -9,7 +9,7 @@
 import { Injectable } from "@nestjs/common";
 import { sha256Hex } from "../common/crypto";
 import { type HttpResult, jsonResponse, notFound } from "../common/http/response";
-import { isValidSlug } from "../common/validation";
+import { isValidSlug, normalizeBoardTheme } from "../common/validation";
 import { DatabaseService, type Row } from "../database/database.service";
 import {
   buildLeaderboardAvatarUrl,
@@ -32,6 +32,10 @@ const PUBLIC_SITE_SETTING_KEYS = [
   "kick_channel",
   "kick_url",
   "telegram_url",
+  "home_card_500_hidden",
+  "home_card_empiredrop_hidden",
+  "empiredrop_signup_url",
+  "empiredrop_promo_code",
 ] as const;
 
 function resolveAvatarUrl(player: Row, board: Row): string {
@@ -103,7 +107,7 @@ export class LeaderboardsService {
       const now = Date.now();
       const boards = await this.db.all(
         `SELECT slug, title, subtitle, starts_at, ends_at, updated_at, prize_pool_cents,
-                partner_signup_url, partner, avatar_style,
+                partner_signup_url, partner, avatar_style, board_theme,
                 badge, promo_code, show_in_drawer, show_on_home
          FROM leaderboards
          WHERE hidden = 0 AND archived = 0
@@ -128,7 +132,7 @@ export class LeaderboardsService {
 
     const boardRs = await this.db.first(
       `SELECT id, slug, title, subtitle, starts_at, ends_at, updated_at, prize_pool_cents,
-              archived, partner_signup_url, partner, avatar_style,
+              archived, partner_signup_url, partner, avatar_style, board_theme,
               auto_rank_by_wagered, auto_hidden_above_rank, badge, promo_code,
               show_in_drawer, show_on_home
        FROM leaderboards WHERE slug = ?${opts?.includeHidden ? "" : " AND hidden = 0"}`,
@@ -199,6 +203,7 @@ export class LeaderboardsService {
       partner_signup_url: boardRs.partner_signup_url,
       partner: boardRs.partner,
       avatar_style: boardRs.avatar_style,
+      board_theme: normalizeBoardTheme(boardRs.board_theme),
       badge: boardRs.badge,
       promo_code: boardRs.promo_code,
       show_in_drawer: boardRs.show_in_drawer,
@@ -216,7 +221,7 @@ export class LeaderboardsService {
     try {
       const boards = await this.db.all(
         `SELECT slug, title, subtitle, starts_at, ends_at, updated_at, archived, prize_pool_cents,
-                partner, partner_signup_url, avatar_style, badge, promo_code
+                partner, partner_signup_url, avatar_style, board_theme, badge, promo_code
          FROM leaderboards
          WHERE hidden = 0 AND (archived = 1 OR ends_at <= ?)
          ORDER BY ends_at DESC`,

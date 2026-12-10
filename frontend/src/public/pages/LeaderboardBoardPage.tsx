@@ -1,15 +1,28 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { LeaderboardShell } from "../components/LeaderboardShell";
 import { usePageMeta } from "../hooks/usePageMeta";
 import { validSlug } from "../lib/boards";
+import type { BoardTheme } from "../lib/types";
 import { NotFoundPage } from "./NotFoundPage";
 
 export function LeaderboardBoardPage() {
   const { slug } = useParams<{ slug: string }>();
   const cleanSlug = validSlug(slug);
   const [missingSlug, setMissingSlug] = useState<string | null>(null);
+  const [boardTheme, setBoardTheme] = useState<BoardTheme>("zeus");
   const boardMissing = Boolean(cleanSlug && missingSlug === cleanSlug);
+
+  useEffect(() => {
+    if (boardMissing) {
+      delete document.body.dataset.boardTheme;
+      return;
+    }
+    document.body.dataset.boardTheme = boardTheme;
+    return () => {
+      delete document.body.dataset.boardTheme;
+    };
+  }, [boardTheme, boardMissing]);
 
   const handleNotFoundChange = useCallback(
     (notFound: boolean) => {
@@ -34,6 +47,7 @@ export function LeaderboardBoardPage() {
   return (
     <section
       className={boardMissing ? undefined : "board-section board-section--page"}
+      data-board-theme={boardMissing ? undefined : boardTheme}
       aria-label="Leaderboard"
     >
       {!boardMissing && <div className="board-section__bg" aria-hidden="true" />}
@@ -45,6 +59,7 @@ export function LeaderboardBoardPage() {
         podiumArt
         zeusTheme
         onNotFoundChange={handleNotFoundChange}
+        onBoardThemeChange={setBoardTheme}
       />
     </section>
   );

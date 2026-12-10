@@ -16,6 +16,7 @@ export interface AdminBoard {
   total_wagered_cents?: number | null;
   spot_prize_total_cents?: number | null;
   avatar_style?: string | null;
+  board_theme?: string | null;
   auto_hidden_above_rank?: number | null;
   auto_rank_by_wagered?: number | null;
   auto_wager_growth_enabled?: number | null;

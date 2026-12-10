@@ -7,6 +7,12 @@ interface BoardSettingsFormProps {
   formRef: Ref<HTMLFormElement>;
 }
 
+function normalizeBoardTheme(raw?: string | null): "zeus" | "empiredrop" {
+  const v = (raw || "").trim().toLowerCase();
+  if (v === "empiredrop" || v === "irl" || v === "purple") return "empiredrop";
+  return "zeus";
+}
+
 function normalizeAvatarStyle(raw?: string | null): string {
   const v = (raw || "").trim().toLowerCase();
   if (v === "none" || v === "kdeenoff-camo" || v === "partner") return v;
@@ -30,6 +36,7 @@ function defaultsFor(board: Board | null) {
       starts: "",
       ends: "",
       avatar: "kdeenoff",
+      boardTheme: "zeus" as "zeus" | "empiredrop",
       hiddenAbove: "",
       showInDrawer: true,
       showOnHome: true,
@@ -65,6 +72,7 @@ function defaultsFor(board: Board | null) {
     starts: localISO(board.starts_at),
     ends: localISO(board.ends_at),
     avatar: normalizeAvatarStyle(board.avatar_style),
+    boardTheme: normalizeBoardTheme(board.board_theme),
     hiddenAbove: String(board.auto_hidden_above_rank || 0),
     showInDrawer: board.show_in_drawer !== 0,
     showOnHome: board.show_on_home !== 0,
@@ -171,6 +179,13 @@ export function BoardSettingsForm({ board, formRef }: BoardSettingsFormProps) {
         <div className="admin-form-group">
           <label className="admin-form-label">End date *</label>
           <input type="datetime-local" name="ends_at_local" className="admin-input" required defaultValue={d.ends} />
+        </div>
+        <div className="admin-form-group">
+          <label className="admin-form-label">Leaderboard theme</label>
+          <select name="board_theme" className="admin-select" defaultValue={d.boardTheme}>
+            <option value="zeus">Olympus / 500 Casino (Default)</option>
+            <option value="empiredrop">EmpireDrop IRL Cases (Purple)</option>
+          </select>
         </div>
         <div className="admin-form-group">
           <label className="admin-form-label">Avatar style</label>

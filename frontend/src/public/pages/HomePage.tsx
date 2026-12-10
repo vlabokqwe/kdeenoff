@@ -18,7 +18,7 @@ import {
   partnerTheme,
 } from "../lib/boards";
 import { reduceMotion } from "../lib/format";
-import type { Board, SiteSettings } from "../lib/types";
+import type { Board, BoardTheme, SiteSettings } from "../lib/types";
 import { useUi, type HomeSection } from "../state/ui";
 
 function ModeCard({
@@ -490,8 +490,8 @@ function PartnerCard({ partner, index }: { partner: Partner; index: number }) {
             className={!mascotImg.ready ? "is-media-pending" : undefined}
             src={partner.mascot}
             alt=""
-            width={836}
-            height={960}
+            width={partner.id === "empiredrop" ? 1206 : 836}
+            height={partner.id === "empiredrop" ? 1300 : 960}
             onLoad={mascotImg.onLoad}
             onError={mascotImg.onError}
           />
@@ -520,8 +520,8 @@ function PartnerCard({ partner, index }: { partner: Partner; index: number }) {
                 className={!logoImg.ready ? "is-media-pending" : undefined}
                 src={partner.logo}
                 alt={partner.name}
-                width={1400}
-                height={967}
+                width={partner.id === "empiredrop" ? 1246 : 1400}
+                height={partner.id === "empiredrop" ? 350 : 967}
                 onLoad={logoImg.onLoad}
                 onError={logoImg.onError}
               />
@@ -652,7 +652,12 @@ export function HomePage() {
 
   const { setHomeSection, dataRev } = useUi();
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => defaultSiteSettings());
-  const lbBgReady = usePosterReady("/img/bg/leaderboard-clouds-crest.webp?v=4");
+  const [homeLbTheme, setHomeLbTheme] = useState<BoardTheme>("zeus");
+  const lbBgReady = usePosterReady(
+    homeLbTheme === "empiredrop"
+      ? "/img/bg/leaderboard-irl-bg.webp"
+      : "/img/bg/leaderboard-clouds-crest.webp?v=4",
+  );
 
   useEffect(() => {
     let alive = true;
@@ -672,20 +677,41 @@ export function HomePage() {
 
   const livePartners = useMemo<Partner[]>(
     () =>
-      site.partners.map((p, idx) => {
-        if (p.id === "500" || idx === 0) {
-          const nextName = siteSettings.partner_name?.trim() || p.name;
-          return {
-            ...p,
-            name: nextName,
-            code: livePromoCode,
-            url: siteSettings.partner_signup_url?.trim() || p.url,
-            cta: siteSettings.partner_name?.trim() ? `Claim on ${nextName}` : p.cta,
-          };
-        }
-        return p;
-      }),
-    [livePromoCode, siteSettings.partner_name, siteSettings.partner_signup_url],
+      site.partners
+        .filter((p) => {
+          if (p.id === "500" && siteSettings.home_card_500_hidden === "1") return false;
+          if (p.id === "empiredrop" && siteSettings.home_card_empiredrop_hidden === "1") return false;
+          return true;
+        })
+        .map((p, idx) => {
+          if (p.id === "500" || (idx === 0 && p.id !== "empiredrop")) {
+            const nextName = siteSettings.partner_name?.trim() || p.name;
+            return {
+              ...p,
+              name: nextName,
+              code: livePromoCode,
+              url: siteSettings.partner_signup_url?.trim() || p.url,
+              cta: siteSettings.partner_name?.trim() ? `Claim on ${nextName}` : p.cta,
+            };
+          }
+          if (p.id === "empiredrop") {
+            return {
+              ...p,
+              code: siteSettings.empiredrop_promo_code?.trim() || livePromoCode,
+              url: siteSettings.empiredrop_signup_url?.trim() || p.url,
+            };
+          }
+          return p;
+        }),
+    [
+      livePromoCode,
+      siteSettings.partner_name,
+      siteSettings.partner_signup_url,
+      siteSettings.home_card_500_hidden,
+      siteSettings.home_card_empiredrop_hidden,
+      siteSettings.empiredrop_promo_code,
+      siteSettings.empiredrop_signup_url,
+    ],
   );
 
   const { copied, copy } = useCopy(livePromoCode);
@@ -869,7 +895,13 @@ export function HomePage() {
 
       <StepsSection />
 
-      <section ref={bonusRef} className="bonus" id="bonus" aria-labelledby="bonus-title">
+      <section
+        ref={bonusRef}
+        className="bonus"
+        id="bonus"
+        aria-labelledby="bonus-title"
+        hidden={livePartners.length === 0}
+      >
         <div className="bonus__bg" aria-hidden="true" />
         <div className="container">
           <header
@@ -903,11 +935,15 @@ export function HomePage() {
             ref={lbFocus.ref}
             className={`home-lb-card${lbFocus.shown ? " is-in" : ""}${lbFocus.opened ? " is-open" : ""}`}
             data-home-lb-reveal
+            data-board-theme={homeLbTheme}
             onPointerDown={lbFocus.unlock}
             onFocus={lbFocus.unlock}
           >
             {!lbBgReady && (
-              <i className="skel-overlay skel-overlay--olympus" aria-hidden="true" />
+              <i
+                className={`skel-overlay ${homeLbTheme === "empiredrop" ? "skel-overlay--dark" : "skel-overlay--olympus"}`}
+                aria-hidden="true"
+              />
             )}
             <div className="home-lb-card__bg" aria-hidden="true" />
             <LeaderboardShell
@@ -919,6 +955,7 @@ export function HomePage() {
               plain
               podiumArt
               zeusTheme
+              onBoardThemeChange={setHomeLbTheme}
             />
           </div>
         </div>

@@ -297,15 +297,28 @@ export function Drawer() {
   const subText = kickName && email ? email : "Signed in";
 
   // Partner referral
-  const partners = site.partners || [];
+  const allPartners = site.partners || [];
+  const filteredPartners = allPartners.filter((p) => {
+    if (p.id === "500" && siteSettings?.home_card_500_hidden === "1") return false;
+    if (p.id === "empiredrop" && siteSettings?.home_card_empiredrop_hidden === "1") return false;
+    return true;
+  });
+  const partners = filteredPartners.length > 0 ? filteredPartners : allPartners;
   const resolvePartnerCode = useCallback(
     (partner: Partner): string => {
+      if (partner.id === "empiredrop") {
+        return (
+          siteSettings?.empiredrop_promo_code?.trim() ||
+          siteSettings?.promo_code?.trim() ||
+          partnerCode(partner)
+        );
+      }
       if (partner.id === "500" || partner.id === partners[0]?.id) {
         return siteSettings?.promo_code?.trim() || partnerCode(partner);
       }
       return partnerCode(partner);
     },
-    [partners, siteSettings?.promo_code],
+    [partners, siteSettings?.promo_code, siteSettings?.empiredrop_promo_code],
   );
   const activePartner: Partner | undefined =
     partners.find((p) => p.id === selectedPartnerId) || partners[0];
