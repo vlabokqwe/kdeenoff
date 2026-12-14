@@ -3,13 +3,13 @@ import type { Request, Response } from "express";
 import { AccessService } from "../access/access.service";
 import { verifyCsrf, verifySameOrigin } from "../common/csrf";
 import { forbidden, jsonResponse, methodNotAllowed, send } from "../common/http/response";
-import { GambleChatService } from "./gamble-chat.service";
+import { RefChatService } from "./ref-chat.service";
 
-@Controller("api/chat/gamble")
-export class GambleChatController {
+@Controller("api/chat/ref")
+export class RefChatController {
   constructor(
     private readonly access: AccessService,
-    private readonly chat: GambleChatService,
+    private readonly chat: RefChatService,
   ) {}
 
   @All()
@@ -25,6 +25,53 @@ export class GambleChatController {
       return;
     }
     send(res, methodNotAllowed(req.method));
+  }
+
+  @All("gifs")
+  async gifs(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const m = req.method.toUpperCase();
+    if (m !== "GET" && m !== "HEAD") {
+      send(res, methodNotAllowed(req.method));
+      return;
+    }
+    const result = await this.chat.handleGetGifs(req);
+    send(res, m === "HEAD" ? { ...result, body: null } : result);
+  }
+
+  @All("media")
+  async uploadMedia(@Req() req: Request, @Res() res: Response): Promise<void> {
+    if (req.method.toUpperCase() !== "POST") {
+      send(res, methodNotAllowed(req.method));
+      return;
+    }
+    send(res, await this.chat.handleUploadMedia(req));
+  }
+
+  @All("media/:mediaId")
+  async getMedia(
+    @Param("mediaId") mediaId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
+    const m = req.method.toUpperCase();
+    if (m !== "GET" && m !== "HEAD") {
+      send(res, methodNotAllowed(req.method));
+      return;
+    }
+    send(res, await this.chat.handleGetMedia(mediaId, m));
+  }
+
+  @All(":id/reactions")
+  async toggleReaction(
+    @Param("id") id: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
+    if (req.method.toUpperCase() !== "POST") {
+      send(res, methodNotAllowed(req.method));
+      return;
+    }
+    send(res, await this.chat.handleToggleReaction(req, id));
   }
 
   @All(":id")

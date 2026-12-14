@@ -23,6 +23,9 @@ import m0022 from "../migrations/0022_news_inline_links_and_media.sql";
 import m0023 from "../migrations/0023_custom_roles_and_permissions.sql";
 import m0024 from "../migrations/0024_rename_news_to_blog.sql";
 import m0025 from "../migrations/0025_rename_followers_chat_to_gamble_chat.sql";
+import m0026 from "../migrations/0026_rename_gamble_chat_to_ref_chat.sql";
+import m0027 from "../migrations/0027_ref_chat_rich_features.sql";
+import m0028 from "../migrations/0028_blog_header_title.sql";
 import type { CfD1Database } from "./d1-database";
 
 const D1_MIGRATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS d1_migrations(
@@ -57,6 +60,9 @@ const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0023_custom_roles_and_permissions.sql", sql: m0023 },
   { name: "0024_rename_news_to_blog.sql", sql: m0024 },
   { name: "0025_rename_followers_chat_to_gamble_chat.sql", sql: m0025 },
+  { name: "0026_rename_gamble_chat_to_ref_chat.sql", sql: m0026 },
+  { name: "0027_ref_chat_rich_features.sql", sql: m0027 },
+  { name: "0028_blog_header_title.sql", sql: m0028 },
 ];
 
 /**

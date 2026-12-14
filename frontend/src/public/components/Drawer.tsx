@@ -546,7 +546,7 @@ export function Drawer() {
                 } as CSSProperties
               }
             >
-              <img src="/img/icons/nav-star.webp" alt="" width={18} height={18} />
+              <img src="/img/icons/nav-chat.webp" alt="" width={18} height={18} />
               <span>Blog</span>
             </Link>
             <Link
@@ -559,7 +559,7 @@ export function Drawer() {
                 } as CSSProperties
               }
             >
-              <img src="/img/icons/nav-chat.webp" alt="" width={18} height={18} />
+              <img src="/img/icons/nav-contacts.webp" alt="" width={18} height={18} />
               <span>Contacts</span>
             </Link>
           </div>

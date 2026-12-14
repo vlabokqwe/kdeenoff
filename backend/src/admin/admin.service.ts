@@ -56,7 +56,7 @@ import {
   parsePermissionsList,
   toRoleSlug,
 } from "../access/roles";
-import { GambleChatService } from "../gamble-chat/gamble-chat.service";
+import { RefChatService } from "../ref-chat/ref-chat.service";
 import { BlogService } from "../blog/blog.service";
 import { RafflesService } from "../raffles/raffles.service";
 import { normalizeUserRole, type UserRole } from "../session/session.service";
@@ -121,7 +121,7 @@ export class AdminService {
     private readonly raffles: RafflesService,
     private readonly partnerSync: PartnerSyncService,
     private readonly blog: BlogService,
-    private readonly gambleChat: GambleChatService,
+    private readonly refChat: RefChatService,
   ) { }
 
   async handleAdmin(
@@ -199,42 +199,42 @@ export class AdminService {
       const canStudio = hasPerm("chat_studio");
       const canModerate = hasPerm("chat_moderate") || canStudio;
       if (!canModerate && !canStudio) return forbidden("Forbidden");
-        return this.gambleChat.handleAdminChat(req, segs.slice(1), m, actor, {
-          canModerate,
-          canStudio,
-        });
-      }
-
-    if (segs[0] === "roles") {
-        return this.handleRoles(req, segs.slice(1), m, actor, isAdmin, hasPerm("users"));
-      }
-
-      if (segs[0] === "users") {
-        if (!hasPerm("users")) return forbidden("Forbidden");
-        return this.handleUsers(req, segs.slice(1), m, actor, isAdmin);
-      }
-
-      if (segs[0] === "site") {
-        if (!hasPerm("settings")) return forbidden("Forbidden");
-        return this.handleSite(req, segs.slice(1), m, actor);
-      }
-
-      if (segs[0] === "audit") {
-        if (!hasPerm("audit")) return forbidden("Forbidden");
-        return this.handleAudit(req);
-      }
-
-      return notFound();
+      return this.refChat.handleAdminChat(req, segs.slice(1), m, actor, {
+        canModerate,
+        canStudio,
+      });
     }
 
+    if (segs[0] === "roles") {
+      return this.handleRoles(req, segs.slice(1), m, actor, isAdmin, hasPerm("users"));
+    }
+
+    if (segs[0] === "users") {
+      if (!hasPerm("users")) return forbidden("Forbidden");
+      return this.handleUsers(req, segs.slice(1), m, actor, isAdmin);
+    }
+
+    if (segs[0] === "site") {
+      if (!hasPerm("settings")) return forbidden("Forbidden");
+      return this.handleSite(req, segs.slice(1), m, actor);
+    }
+
+    if (segs[0] === "audit") {
+      if (!hasPerm("audit")) return forbidden("Forbidden");
+      return this.handleAudit(req);
+    }
+
+    return notFound();
+  }
+
   private async handleRoles(
-      req: Request,
-      segs: string[],
-      m: string,
-      actor: Actor,
-      isAdmin: boolean,
-      canViewUsers: boolean,
-    ): Promise<HttpResult> {
+    req: Request,
+    segs: string[],
+    m: string,
+    actor: Actor,
+    isAdmin: boolean,
+    canViewUsers: boolean,
+  ): Promise<HttpResult> {
     if (segs.length === 0 && m === "GET") {
       if (!isAdmin && !canViewUsers) return forbidden("Forbidden");
       const roles = await this.access.listAllRoles(true);
@@ -2056,7 +2056,7 @@ export class AdminService {
         );
         if (!ka) return notFound("User not found");
         const partnerUsername = String(ka.partner_username || "").trim();
-        const wageredCents = await this.gambleChat.getPartnerWageredCents(partnerUsername);
+        const wageredCents = await this.refChat.getPartnerWageredCents(partnerUsername);
         const entries = await this.db.all(
           `SELECT re.id, re.raffle_id, re.created_at,
                   r.title, r.prize, r.winner, r.starts_at, r.ends_at, r.hidden
@@ -2102,7 +2102,7 @@ export class AdminService {
       if (!sp) return notFound("User not found");
 
       const partnerUsername = String(sp.partner_username || "").trim();
-      const wageredCents = await this.gambleChat.getPartnerWageredCents(partnerUsername);
+      const wageredCents = await this.refChat.getPartnerWageredCents(partnerUsername);
 
       const sessions = await this.db.all(
         `SELECT created_at, expires_at FROM site_sessions
@@ -2346,7 +2346,7 @@ export class AdminService {
         );
       }
       await this.db.batch(stmts);
-      const wageredCents = await this.gambleChat.getPartnerWageredCents(nextPartner);
+      const wageredCents = await this.refChat.getPartnerWageredCents(nextPartner);
       await this.audit.audit(actor, "user.chat_access", targetId, {
         chat_allowed: nextAllowed,
         chat_muted: nextMuted,

@@ -90,10 +90,10 @@ const KNOWN_KEY_SET = new Set([
   "blog_page_accent",
   "blog_page_subtitle",
   "blog_grid_cols",
-  "gamble_chat_min_wagered_cents",
-  "gamble_chat_locked",
-  "gamble_chat_auto_sim_enabled",
-  "gamble_chat_auto_sim_interval_sec",
+  "ref_chat_min_wagered_cents",
+  "ref_chat_locked",
+  "ref_chat_auto_sim_enabled",
+  "ref_chat_auto_sim_interval_sec",
 ]);
 
 export function SiteSettingsTab({ notify, onChanged }: SiteSettingsTabProps) {

@@ -8,7 +8,7 @@ const CHAT_MODE_KEY = "kdeenoff-chat-mode";
 const DATA_REV_KEY = "kdeenoff-data-rev";
 const ADMIN_CHANNEL = "kdeenoff-admin";
 
-export type ChatMode = "kick" | "gamble";
+export type ChatMode = "kick" | "ref";
 export type HomeSection = "home" | "bonus" | "contacts";
 export type LoaderMode = "initial" | "demo";
 export type AdminTab =
@@ -54,7 +54,7 @@ export interface UiValue {
   /** Kick chat column (`body.chat-open`); the first value comes from the pre-paint script. */
   chatOpen: boolean;
   setChat: (open: boolean) => void;
-  /** Active sidebar chat tab (`kick` or `gamble`). */
+  /** Active sidebar chat tab (`kick` or `ref`). */
   chatMode: ChatMode;
   setChatMode: (mode: ChatMode) => void;
   /** Home scrollspy: which section is in the middle of the screen. */
@@ -103,7 +103,7 @@ function storedMenu(): boolean {
 
 function storedChatMode(): ChatMode {
   try {
-    return localStorage.getItem(CHAT_MODE_KEY) === "gamble" ? "gamble" : "kick";
+    return localStorage.getItem(CHAT_MODE_KEY) === "ref" ? "ref" : "kick";
   } catch {
     return "kick";
   }

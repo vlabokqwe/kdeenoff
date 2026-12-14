@@ -90,14 +90,14 @@ function readRaw(req: ExpressRequest, limit: number): Promise<Uint8Array<ArrayBu
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function parseBody(req: ExpressRequest): Promise<any> {
+async function parseBody(req: ExpressRequest, limit = READ_BODY_MAX_BYTES): Promise<any> {
   const ct = req.get("content-type") || "";
   const declared = Number(req.get("content-length") || 0);
-  if (Number.isFinite(declared) && declared > READ_BODY_MAX_BYTES) return null;
+  if (Number.isFinite(declared) && declared > limit) return null;
 
   if (ct.includes("application/json")) {
     try {
-      const raw = await readRaw(req, READ_BODY_MAX_BYTES);
+      const raw = await readRaw(req, limit);
       if (!raw) return null;
       const text = new TextDecoder().decode(raw);
       if (!text || text.length === 0) return null;
@@ -108,7 +108,7 @@ async function parseBody(req: ExpressRequest): Promise<any> {
   }
   if (ct.includes("application/x-www-form-urlencoded") || ct.includes("multipart/form-data")) {
     try {
-      const raw = await readRaw(req, READ_BODY_MAX_BYTES);
+      const raw = await readRaw(req, limit);
       if (!raw) return null;
       const fd = await new Request("http://localhost/", {
         method: "POST",
@@ -126,8 +126,8 @@ async function parseBody(req: ExpressRequest): Promise<any> {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function readBody(req: ExpressRequest): Promise<any> {
+export function readBody(req: ExpressRequest, maxBytes = READ_BODY_MAX_BYTES): Promise<any> {
   const carrier = req as BodyCarrier;
-  if (!carrier[BODY_CACHE]) carrier[BODY_CACHE] = parseBody(req);
+  if (!carrier[BODY_CACHE]) carrier[BODY_CACHE] = parseBody(req, maxBytes);
   return carrier[BODY_CACHE]!;
 }

@@ -247,6 +247,12 @@ export interface AdminBlogItem {
   updated_at: number;
 }
 
+import type {
+  RefChatCatalogItem,
+  RefChatMediaKind,
+  RefChatReaction,
+  RefChatReplyInfo,
+} from "../../lib/types";
 export interface AdminChatMessage {
   id: number;
   person_id: string | null;
@@ -258,7 +264,15 @@ export interface AdminChatMessage {
   content: string;
   pinned: number;
   created_at: number;
+  reply?: RefChatReplyInfo | null;
+  media_url?: string;
+  media_kind?: RefChatMediaKind;
+  media_alt?: string;
+  mentions?: string[];
+  reactions?: RefChatReaction[];
 }
+
+export type AdminChatCatalogItem = RefChatCatalogItem;
 
 export interface AdminChatPersona {
   id: number;
@@ -276,6 +290,9 @@ export interface AdminChatSettings {
   locked: boolean;
   autoSimEnabled: boolean;
   autoSimIntervalSec: number;
+  gifProvider?: "auto" | "klipy" | "giphy" | "none";
+  hasGifApiKey?: boolean;
+  envGifProvider?: "" | "klipy" | "giphy";
 }
 
 export interface AdminAuditEntry {

@@ -24,15 +24,15 @@ export const PERMISSION_CATALOG: readonly PermissionCatalogItem[] = [
   },
   {
     key: "chat_moderate",
-    label: "Edit & Moderate Gamble Chat",
+    label: "Edit & Moderate Ref Chat",
     description:
-      "Edit message text, pin/unpin, and delete messages in Gamble Chat, plus bypass chat wager and read-only lock gates.",
+      "Edit message text, pin/unpin, and delete messages in Ref Chat, plus bypass chat wager and read-only lock gates.",
   },
   {
     key: "chat_studio",
-    label: "Gamble Chat Studio & Settings",
+    label: "Ref Chat Studio & Settings",
     description:
-      "Send messages as personas, manage personas, clear chat history, and edit Gamble Chat wager-gate & lock settings.",
+      "Send messages as personas, manage personas, clear chat history, and edit Ref Chat wager-gate & lock settings.",
   },
   {
     key: "blog",
@@ -50,7 +50,7 @@ export const PERMISSION_CATALOG: readonly PermissionCatalogItem[] = [
     key: "users",
     label: "Users & Chat Access",
     description:
-      "Inspect community accounts, grant manual chat access or mute users in Gamble Chat, update partner usernames, and revoke sessions.",
+      "Inspect community accounts, grant manual chat access or mute users in Ref Chat, update partner usernames, and revoke sessions.",
   },
   {
     key: "settings",

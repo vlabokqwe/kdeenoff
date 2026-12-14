@@ -1,17 +1,50 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { Link } from "react-router-dom";
 import { site } from "../../shared/site";
 import { copyText } from "../hooks/useCopy";
 import { useUi } from "../state/ui";
+import {
+  ctaVariantClass,
+  extractLinksFromRichHtml,
+  extractPlainTextFromBlog,
+  isInternalBlogUrl,
+  isRichHtmlBlog,
+  isSafeBlogImageSrc,
+  isSafeBlogTarget,
+  legacyMarkdownToRichHtml,
+  normalizeBlogTargetInput,
+  parseBlogAction,
+  REF_TARGET_RE,
+  removeLinkInRichHtml,
+  replaceLinkInRichHtml,
+  sanitizeBlogHtml,
+  styleAttrToReactCss,
+  type BlogAction,
+  type BlogCalloutTone,
+  type BlogCtaVariant,
+} from "./blogRichHtml";
 import type { BlogReferralLinks } from "./types";
 
-const ACTION_TARGET_RE = /^action:(chat|login|register|menu|copy(?::([A-Za-z0-9_-]{1,32}))?)$/i;
-export const REF_TARGET_RE = /^ref:(empiredrop|partner|500|stake|kick|telegram)$/i;
-const BARE_DOMAIN_RE = /^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s]*)?$/i;
+export {
+  extractPlainTextFromBlog,
+  isInternalBlogUrl,
+  isSafeBlogTarget,
+  normalizeBlogTargetInput,
+  parseBlogAction,
+  REF_TARGET_RE,
+  type BlogAction,
+  type BlogCalloutTone,
+  type BlogCtaVariant,
+};
 
-// Order matters: links first, then **bold**, ==highlight==, `code`, and single-*italic*.
-const INLINE_TOKEN_RE =
-  /\[([^\]\n]{1,120})\]\(([^)\s]{1,300})\)|\*\*([^*\n]{1,160})\*\*|==([^=\n]{1,160})==|`([^`\n]{1,80})`|\*([^*\n]{1,160})\*/g;
 const INLINE_LINK_RE = /\[([^\]\n]{1,120})\]\(([^)\s]{1,300})\)/g;
 
 const DEFAULT_EMPIREDROP_URL =
@@ -27,13 +60,6 @@ export const DEFAULT_BLOG_REFERRALS: BlogReferralLinks = {
   telegramUrl: site.telegramUrl,
 };
 
-export type BlogAction =
-  | { kind: "chat" }
-  | { kind: "login" }
-  | { kind: "register" }
-  | { kind: "menu" }
-  | { kind: "copy"; code: string };
-
 export interface InlineLinkSegment {
   index: number;
   start: number;
@@ -41,39 +67,19 @@ export interface InlineLinkSegment {
   label: string;
   target: string;
   cta: boolean;
+  ctaVariant?: BlogCtaVariant;
 }
 
-function parseLinkLabel(rawLabel: string): { label: string; cta: boolean } {
+function parseLinkLabel(rawLabel: string): { label: string; cta: boolean; ctaVariant: BlogCtaVariant } {
   if (rawLabel.startsWith("!")) {
     const clean = rawLabel.slice(1).trim();
-    return { label: clean || rawLabel, cta: Boolean(clean) };
+    return { label: clean || rawLabel, cta: Boolean(clean), ctaVariant: clean ? "cta" : "inline" };
   }
   if (/^btn:/i.test(rawLabel)) {
     const clean = rawLabel.slice(4).trim();
-    return { label: clean || rawLabel, cta: Boolean(clean) };
+    return { label: clean || rawLabel, cta: Boolean(clean), ctaVariant: clean ? "cta" : "inline" };
   }
-  return { label: rawLabel, cta: false };
-}
-
-export function isInternalBlogUrl(url: string): boolean {
-  return url.startsWith("/") && !url.startsWith("//");
-}
-
-export function normalizeBlogTargetInput(raw: string): string {
-  const s = raw.trim();
-  if (!s) return "";
-  if (
-    s.startsWith("/") ||
-    /^https?:\/\//i.test(s) ||
-    /^action:/i.test(s) ||
-    /^ref:/i.test(s)
-  ) {
-    return s;
-  }
-  if (BARE_DOMAIN_RE.test(s)) {
-    return `https://${s}`;
-  }
-  return s;
+  return { label: rawLabel, cta: false, ctaVariant: "inline" };
 }
 
 export function resolveBlogReferralTarget(
@@ -93,29 +99,6 @@ export function resolveBlogReferralTarget(
   return null;
 }
 
-export function parseBlogAction(raw: string): BlogAction | null {
-  const m = ACTION_TARGET_RE.exec(raw.trim());
-  if (!m) return null;
-  const cmd = m[1].toLowerCase();
-  if (cmd === "chat") return { kind: "chat" };
-  if (cmd === "login") return { kind: "login" };
-  if (cmd === "register") return { kind: "register" };
-  if (cmd === "menu") return { kind: "menu" };
-  if (cmd.startsWith("copy")) {
-    return { kind: "copy", code: (m[2] || site.promoCode || "KDEENOFF").trim() };
-  }
-  return null;
-}
-
-export function isSafeBlogTarget(raw: string): boolean {
-  const s = raw.trim();
-  if (!s) return false;
-  if (isInternalBlogUrl(s)) return true;
-  if (/^https?:\/\//i.test(s)) return true;
-  if (REF_TARGET_RE.test(s)) return true;
-  return parseBlogAction(s) !== null;
-}
-
 export function describeBlogTarget(raw: string, referrals?: Partial<BlogReferralLinks>): string {
   const s = raw.trim();
   const refMatch = REF_TARGET_RE.exec(s);
@@ -129,7 +112,7 @@ export function describeBlogTarget(raw: string, referrals?: Partial<BlogReferral
   }
   const action = parseBlogAction(s);
   if (action) {
-    if (action.kind === "chat") return "Button: Open Gamble Chat";
+    if (action.kind === "chat") return "Button: Open Ref Chat";
     if (action.kind === "login") return "Button: Sign In";
     if (action.kind === "register") return "Button: Register";
     if (action.kind === "menu") return "Button: Open Menu";
@@ -142,12 +125,15 @@ export function describeBlogTarget(raw: string, referrals?: Partial<BlogReferral
 
 export function extractInlineLinks(text: string): InlineLinkSegment[] {
   const source = String(text || "");
+  if (isRichHtmlBlog(source)) {
+    return extractLinksFromRichHtml(source);
+  }
   const list: InlineLinkSegment[] = [];
   INLINE_LINK_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   let idx = 0;
   while ((m = INLINE_LINK_RE.exec(source))) {
-    const { label, cta } = parseLinkLabel(m[1]);
+    const { label, cta, ctaVariant } = parseLinkLabel(m[1]);
     const target = m[2];
     if (!isSafeBlogTarget(target)) continue;
     list.push({
@@ -157,6 +143,7 @@ export function extractInlineLinks(text: string): InlineLinkSegment[] {
       label,
       target,
       cta,
+      ctaVariant,
     });
   }
   return list;
@@ -167,17 +154,36 @@ export function replaceInlineLinkAt(
   seg: InlineLinkSegment,
   nextLabel: string,
   nextTarget: string,
-  nextCta?: boolean,
+  nextCtaOrVariant?: boolean | BlogCtaVariant,
 ): string {
+  if (isRichHtmlBlog(text)) {
+    const variant: BlogCtaVariant | undefined =
+      typeof nextCtaOrVariant === "string"
+        ? nextCtaOrVariant
+        : typeof nextCtaOrVariant === "boolean"
+          ? nextCtaOrVariant
+            ? "cta"
+            : "inline"
+          : seg.ctaVariant;
+    return replaceLinkInRichHtml(text, seg.index, nextLabel, nextTarget, variant);
+  }
   const cleaned = nextLabel.replace(/[\[\]\r\n]/g, "").trim();
   const display = cleaned.replace(/^!/, "").replace(/^btn:/i, "").trim() || seg.label;
-  const useCta = nextCta !== undefined ? nextCta : seg.cta;
+  const useCta =
+    typeof nextCtaOrVariant === "string"
+      ? nextCtaOrVariant !== "inline"
+      : nextCtaOrVariant !== undefined
+        ? nextCtaOrVariant
+        : seg.cta;
   const finalLabel = useCta ? `!${display}` : display;
   const cleanTarget = nextTarget.trim() || seg.target;
   return `${text.slice(0, seg.start)}[${finalLabel}](${cleanTarget})${text.slice(seg.end)}`;
 }
 
 export function removeInlineLinkAt(text: string, seg: InlineLinkSegment): string {
+  if (isRichHtmlBlog(text)) {
+    return removeLinkInRichHtml(text, seg.index);
+  }
   return `${text.slice(0, seg.start)}${seg.label}${text.slice(seg.end)}`;
 }
 
@@ -245,11 +251,15 @@ function CopyMicroIcon({ copied }: { copied: boolean }) {
 function ActionInlineButton({
   label,
   action,
-  cta,
+  ctaVariant,
+  customStyle,
+  children,
 }: {
   label: string;
   action: BlogAction;
-  cta: boolean;
+  ctaVariant: BlogCtaVariant;
+  customStyle?: CSSProperties;
+  children?: ReactNode;
 }) {
   const { setChat, setChatMode, setDrawer, openAuthModal } = useUi();
   const [copied, setCopied] = useState(false);
@@ -259,7 +269,7 @@ function ActionInlineButton({
 
   const handleClick = () => {
     if (action.kind === "chat") {
-      setChatMode("gamble");
+      setChatMode("ref");
       setChat(true);
       return;
     }
@@ -284,9 +294,8 @@ function ActionInlineButton({
   };
 
   const cls = [
-    "blog-inline-link",
+    ctaVariantClass(ctaVariant),
     "blog-inline-link--btn",
-    cta ? "blog-inline-link--cta" : "",
     action.kind === "copy" ? "blog-inline-link--copy" : "",
     copied ? "is-copied" : "",
   ]
@@ -297,10 +306,11 @@ function ActionInlineButton({
     <button
       type="button"
       className={cls}
+      style={customStyle}
       onClick={handleClick}
       title={action.kind === "copy" ? `Copy ${action.code}` : describeBlogTarget(`action:${action.kind}`)}
     >
-      <span>{copied && action.kind === "copy" ? `${label} (copied)` : label}</span>
+      <span>{copied && action.kind === "copy" ? `${label} (copied)` : children ?? label}</span>
       {action.kind === "copy" && <CopyMicroIcon copied={copied} />}
     </button>
   );
@@ -312,14 +322,23 @@ function renderInlineTarget(
   rawTarget: string,
   preview: boolean,
   referrals?: Partial<BlogReferralLinks>,
+  options?: {
+    variant?: BlogCtaVariant;
+    customStyle?: CSSProperties;
+    children?: ReactNode;
+  },
 ): ReactNode {
-  const { label, cta } = parseLinkLabel(rawLabel);
+  const parsed = parseLinkLabel(rawLabel);
+  const label = parsed.label;
+  const ctaVariant: BlogCtaVariant = options?.variant || parsed.ctaVariant;
+  const customStyle = options?.customStyle;
+  const content = options?.children ?? label;
+
   const resolvedRef = resolveBlogReferralTarget(rawTarget, referrals);
   const target = resolvedRef || rawTarget.trim();
   const isExternal = !isInternalBlogUrl(target) && !parseBlogAction(target);
   const baseClass = [
-    "blog-inline-link",
-    cta ? "blog-inline-link--cta" : "",
+    ctaVariantClass(ctaVariant),
     isExternal ? "blog-inline-link--ext" : "",
   ]
     .filter(Boolean)
@@ -331,9 +350,10 @@ function renderInlineTarget(
       <span
         key={key}
         className={`${baseClass}${action?.kind === "copy" ? " blog-inline-link--copy" : ""}`}
+        style={customStyle}
         title={describeBlogTarget(rawTarget, referrals)}
       >
-        <span>{label}</span>
+        <span>{content}</span>
         {isExternal && <ExternalMicroIcon />}
         {action?.kind === "copy" && <CopyMicroIcon copied={false} />}
       </span>
@@ -342,12 +362,22 @@ function renderInlineTarget(
 
   const action = parseBlogAction(target);
   if (action) {
-    return <ActionInlineButton key={key} label={label} action={action} cta={cta} />;
+    return (
+      <ActionInlineButton
+        key={key}
+        label={label}
+        action={action}
+        ctaVariant={ctaVariant}
+        customStyle={customStyle}
+      >
+        {content}
+      </ActionInlineButton>
+    );
   }
   if (isInternalBlogUrl(target)) {
     return (
-      <Link key={key} className={baseClass} to={target}>
-        <span>{label}</span>
+      <Link key={key} className={baseClass} style={customStyle} to={target}>
+        <span>{content}</span>
       </Link>
     );
   }
@@ -355,176 +385,219 @@ function renderInlineTarget(
     <a
       key={key}
       className={baseClass}
+      style={customStyle}
       href={target}
       target="_blank"
       rel="noopener noreferrer"
     >
-      <span>{label}</span>
+      <span>{content}</span>
       <ExternalMicroIcon />
     </a>
   );
 }
 
-function renderInlineTokens(
-  line: string,
+function renderDomNode(
+  node: Node,
+  key: string,
   preview: boolean,
   referrals: Partial<BlogReferralLinks> | undefined,
-  keyPrefix: string,
-  onLinkFound?: () => void,
-): ReactNode[] {
-  INLINE_TOKEN_RE.lastIndex = 0;
-  const parts: ReactNode[] = [];
-  let last = 0;
-  let match: RegExpExecArray | null;
-  let seq = 0;
+  onLinkFound: () => void,
+): ReactNode {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return node.textContent || "";
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return null;
 
-  while ((match = INLINE_TOKEN_RE.exec(line))) {
-    if (match.index > last) {
-      parts.push(line.slice(last, match.index));
-    }
-    if (match[1] !== undefined && match[2] !== undefined) {
-      const rawLabel = match[1];
-      const target = match[2];
-      if (isSafeBlogTarget(target)) {
-        onLinkFound?.();
-        parts.push(renderInlineTarget(`${keyPrefix}-lnk-${seq++}`, rawLabel, target, preview, referrals));
-      } else {
-        parts.push(parseLinkLabel(rawLabel).label);
-      }
-    } else if (match[3] !== undefined) {
-      parts.push(
-        <strong key={`${keyPrefix}-b-${seq++}`} className="blog-inline-strong">
-          {match[3]}
-        </strong>,
-      );
-    } else if (match[4] !== undefined) {
-      parts.push(
-        <mark key={`${keyPrefix}-m-${seq++}`} className="blog-inline-mark">
-          {match[4]}
-        </mark>,
-      );
-    } else if (match[5] !== undefined) {
-      parts.push(
-        <code key={`${keyPrefix}-c-${seq++}`} className="blog-inline-code">
-          {match[5]}
-        </code>,
-      );
-    } else if (match[6] !== undefined) {
-      parts.push(
-        <em key={`${keyPrefix}-i-${seq++}`} className="blog-inline-em">
-          {match[6]}
-        </em>,
-      );
-    }
-    last = match.index + match[0].length;
+  const el = node as HTMLElement;
+  const tag = el.tagName.toLowerCase();
+  const style = styleAttrToReactCss(el.getAttribute("style") || "");
+  const hasStyle = Object.keys(style).length > 0;
+
+  if (tag === "br") return <br key={key} />;
+
+  if (tag === "hr") {
+    const hrKind = el.getAttribute("data-hr") || undefined;
+    return <hr key={key} className="blog-rich-hr" data-hr={hrKind} />;
   }
 
-  if (last < line.length) {
-    parts.push(line.slice(last));
-  }
-  return parts;
-}
-
-type RichBlock =
-  | { kind: "hr" }
-  | { kind: "heading"; text: string }
-  | { kind: "quote"; lines: string[] }
-  | { kind: "ul"; items: string[] }
-  | { kind: "ol"; items: { num: string; text: string }[] }
-  | { kind: "paragraph"; lines: string[] };
-
-const HEADING_RE = /^#{1,3}\s+(.+)$/;
-const HR_RE = /^(?:---|\*\*\*)$/;
-const QUOTE_RE = /^>\s?(.*)$/;
-const BULLET_RE = /^(?:[-*•])\s+(.+)$/;
-const ORDERED_RE = /^(\d+)\.\s+(.+)$/;
-
-function parseRichBlocks(source: string): RichBlock[] {
-  const lines = source.replace(/\r\n/g, "\n").split("\n");
-  const blocks: RichBlock[] = [];
-  let i = 0;
-
-  while (i < lines.length) {
-    const raw = lines[i];
-    const trimmed = raw.trim();
-
-    if (!trimmed) {
-      i += 1;
-      continue;
-    }
-
-    if (HR_RE.test(trimmed)) {
-      blocks.push({ kind: "hr" });
-      i += 1;
-      continue;
-    }
-
-    const headingMatch = HEADING_RE.exec(trimmed);
-    if (headingMatch) {
-      blocks.push({ kind: "heading", text: headingMatch[1].trim() });
-      i += 1;
-      continue;
-    }
-
-    if (QUOTE_RE.test(trimmed)) {
-      const quoteLines: string[] = [];
-      while (i < lines.length) {
-        const qm = QUOTE_RE.exec(lines[i].trim());
-        if (!qm) break;
-        quoteLines.push(qm[1]);
-        i += 1;
-      }
-      blocks.push({ kind: "quote", lines: quoteLines });
-      continue;
-    }
-
-    if (BULLET_RE.test(trimmed)) {
-      const items: string[] = [];
-      while (i < lines.length) {
-        const bm = BULLET_RE.exec(lines[i].trim());
-        if (!bm) break;
-        items.push(bm[1].trim());
-        i += 1;
-      }
-      blocks.push({ kind: "ul", items });
-      continue;
-    }
-
-    if (ORDERED_RE.test(trimmed)) {
-      const items: { num: string; text: string }[] = [];
-      while (i < lines.length) {
-        const om = ORDERED_RE.exec(lines[i].trim());
-        if (!om) break;
-        items.push({ num: om[1], text: om[2].trim() });
-        i += 1;
-      }
-      blocks.push({ kind: "ol", items });
-      continue;
-    }
-
-    const paraLines: string[] = [];
-    while (i < lines.length) {
-      const cur = lines[i];
-      const curTrim = cur.trim();
-      if (
-        !curTrim ||
-        HR_RE.test(curTrim) ||
-        HEADING_RE.test(curTrim) ||
-        QUOTE_RE.test(curTrim) ||
-        BULLET_RE.test(curTrim) ||
-        ORDERED_RE.test(curTrim)
-      ) {
-        break;
-      }
-      paraLines.push(cur);
-      i += 1;
-    }
-    if (paraLines.length > 0) {
-      blocks.push({ kind: "paragraph", lines: paraLines });
-    }
+  if (tag === "img") {
+    const src = (el.getAttribute("src") || "").trim();
+    if (!isSafeBlogImageSrc(src)) return null;
+    const alt = el.getAttribute("alt") || "";
+    const w = el.getAttribute("data-width") || "100";
+    const align = el.getAttribute("data-align") || "center";
+    return (
+      <img
+        key={key}
+        className="blog-rich-img"
+        src={src}
+        alt={alt}
+        data-width={w}
+        data-align={align}
+        loading="lazy"
+      />
+    );
   }
 
-  return blocks;
+  const renderChildren = () =>
+    Array.from(el.childNodes).map((child, idx) =>
+      renderDomNode(child, `${key}-${idx}`, preview, referrals, onLinkFound),
+    );
+
+  if (tag === "a") {
+    const target = normalizeBlogTargetInput(
+      el.getAttribute("data-blog-target") || el.getAttribute("href") || "",
+    );
+    const rawLabel = (el.textContent || "").trim();
+    if (!isSafeBlogTarget(target)) {
+      return <Fragment key={key}>{renderChildren()}</Fragment>;
+    }
+    onLinkFound();
+    const rawVariant = (el.getAttribute("data-blog-cta") || "").trim().toLowerCase();
+    const variant: BlogCtaVariant =
+      rawVariant === "cta" || rawVariant === "amber" || rawVariant === "outline"
+        ? rawVariant
+        : "inline";
+    return renderInlineTarget(key, rawLabel, target, preview, referrals, {
+      variant,
+      customStyle: hasStyle ? style : undefined,
+      children: renderChildren(),
+    });
+  }
+
+  if (tag === "p") {
+    const lead = el.getAttribute("data-lead") === "1" ? "1" : undefined;
+    const small = el.getAttribute("data-small") === "1" ? "1" : undefined;
+    return (
+      <p
+        key={key}
+        className="blog-note__text"
+        data-lead={lead}
+        data-small={small}
+        style={hasStyle ? style : undefined}
+      >
+        {renderChildren()}
+      </p>
+    );
+  }
+
+  if (tag === "h1") {
+    return (
+      <h1 key={key} className="blog-rich-h1" style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </h1>
+    );
+  }
+  if (tag === "h2") {
+    return (
+      <h2 key={key} className="blog-rich-h2" style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </h2>
+    );
+  }
+  if (tag === "h3") {
+    return (
+      <h3 key={key} className="blog-rich-heading" style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </h3>
+    );
+  }
+  if (tag === "h4") {
+    return (
+      <h4 key={key} className="blog-rich-h4" style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </h4>
+    );
+  }
+  if (tag === "blockquote") {
+    const tone = el.getAttribute("data-tone") || undefined;
+    return (
+      <blockquote
+        key={key}
+        className="blog-rich-quote"
+        data-tone={tone}
+        style={hasStyle ? style : undefined}
+      >
+        {renderChildren()}
+      </blockquote>
+    );
+  }
+  if (tag === "ul") {
+    return (
+      <ul key={key} className="blog-rich-list" style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </ul>
+    );
+  }
+  if (tag === "ol") {
+    return (
+      <ol key={key} className="blog-rich-olist" style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </ol>
+    );
+  }
+  if (tag === "li") {
+    return (
+      <li key={key} style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </li>
+    );
+  }
+  if (tag === "strong") {
+    return (
+      <strong key={key} className="blog-inline-strong" style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </strong>
+    );
+  }
+  if (tag === "em") {
+    return (
+      <em key={key} className="blog-inline-em" style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </em>
+    );
+  }
+  if (tag === "u") {
+    return (
+      <u key={key} className="blog-inline-u" style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </u>
+    );
+  }
+  if (tag === "s") {
+    return (
+      <s key={key} className="blog-inline-s" style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </s>
+    );
+  }
+  if (tag === "mark") {
+    return (
+      <mark key={key} className="blog-inline-mark" style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </mark>
+    );
+  }
+  if (tag === "code") {
+    return (
+      <code key={key} className="blog-inline-code" style={hasStyle ? style : undefined}>
+        {renderChildren()}
+      </code>
+    );
+  }
+  if (tag === "span") {
+    return (
+      <span
+        key={key}
+        className={style.backgroundColor ? "blog-inline-bg" : undefined}
+        style={hasStyle ? style : undefined}
+      >
+        {renderChildren()}
+      </span>
+    );
+  }
+
+  return <Fragment key={key}>{renderChildren()}</Fragment>;
 }
 
 export function BlogRichText({
@@ -544,36 +617,31 @@ export function BlogRichText({
   const fallbackUrl = fallbackCtaUrl.trim();
   const fallbackLabel = fallbackCtaLabel.trim();
 
-  let hasInlineLinks = false;
-  const markLink = () => {
-    hasInlineLinks = true;
-  };
+  const sanitizedHtml = useMemo(() => {
+    if (!source.trim()) return "";
+    return isRichHtmlBlog(source) ? sanitizeBlogHtml(source) : legacyMarkdownToRichHtml(source);
+  }, [source]);
 
-  const blocks = parseRichBlocks(source);
-
-  // Legacy compatibility: if a card has cta_url but no inline [word](target) tokens yet,
-  // highlight matching label words inside plain single-paragraph text or append the CTA inline.
-  const firstBlock = blocks.length === 1 ? blocks[0] : null;
+  // Legacy compatibility: if a card has cta_url and plain single-paragraph text without markup,
+  // highlight matching label words inline.
   if (
     fallbackUrl &&
     isSafeBlogTarget(fallbackUrl) &&
     fallbackLabel &&
-    firstBlock &&
-    firstBlock.kind === "paragraph" &&
-    firstBlock.lines.length === 1
+    !isRichHtmlBlog(source) &&
+    !source.includes("\n")
   ) {
-    const line = firstBlock.lines[0];
     const hasMarkup =
-      INLINE_LINK_RE.test(line) || /\*\*[^*\n]+\*\*|==[^=\n]+==|`[^`\n]+`|\*[^*\n]+\*/.test(line);
+      INLINE_LINK_RE.test(source) || /\*\*[^*\n]+\*\*|==[^=\n]+==|`[^`\n]+`|\*[^*\n]+\*/.test(source);
     INLINE_LINK_RE.lastIndex = 0;
     if (!hasMarkup) {
-      const lower = line.toLowerCase();
+      const lower = source.toLowerCase();
       const needle = fallbackLabel.toLowerCase();
       const hit = lower.indexOf(needle);
       if (hit !== -1) {
-        const before = line.slice(0, hit);
-        const exact = line.slice(hit, hit + fallbackLabel.length);
-        const after = line.slice(hit + fallbackLabel.length);
+        const before = source.slice(0, hit);
+        const exact = source.slice(hit, hit + fallbackLabel.length);
+        const after = source.slice(hit + fallbackLabel.length);
         return (
           <p className="blog-note__text">
             {before}
@@ -585,69 +653,21 @@ export function BlogRichText({
     }
   }
 
-  const renderedBlocks = blocks.map((block, bIdx) => {
-    const key = `blk-${bIdx}`;
-    if (block.kind === "hr") {
-      return <hr key={key} className="blog-rich-hr" />;
-    }
-    if (block.kind === "heading") {
-      return (
-        <h3 key={key} className="blog-rich-heading">
-          {renderInlineTokens(block.text, preview, referrals, key, markLink)}
-        </h3>
-      );
-    }
-    if (block.kind === "quote") {
-      return (
-        <blockquote key={key} className="blog-rich-quote">
-          {block.lines.map((line, lIdx) => (
-            <Fragment key={`${key}-ql-${lIdx}`}>
-              {lIdx > 0 && <br />}
-              {renderInlineTokens(line, preview, referrals, `${key}-q-${lIdx}`, markLink)}
-            </Fragment>
-          ))}
-        </blockquote>
-      );
-    }
-    if (block.kind === "ul") {
-      return (
-        <ul key={key} className="blog-rich-list">
-          {block.items.map((item, idx) => (
-            <li key={`${key}-li-${idx}`}>
-              <span>{renderInlineTokens(item, preview, referrals, `${key}-li-${idx}`, markLink)}</span>
-            </li>
-          ))}
-        </ul>
-      );
-    }
-    if (block.kind === "ol") {
-      return (
-        <ol key={key} className="blog-rich-olist">
-          {block.items.map((item, idx) => (
-            <li key={`${key}-ol-${idx}`}>
-              <span className="blog-rich-olist__num">{item.num}</span>
-              <span>
-                {renderInlineTokens(item.text, preview, referrals, `${key}-ol-${idx}`, markLink)}
-              </span>
-            </li>
-          ))}
-        </ol>
-      );
-    }
-    return (
-      <p key={key} className="blog-note__text">
-        {block.lines.map((line, lIdx) => (
-          <Fragment key={`${key}-pl-${lIdx}`}>
-            {lIdx > 0 && <br />}
-            {renderInlineTokens(line, preview, referrals, `${key}-p-${lIdx}`, markLink)}
-          </Fragment>
-        ))}
-      </p>
+  let hasInlineLinks = false;
+  const markLink = () => {
+    hasInlineLinks = true;
+  };
+
+  let renderedBlocks: ReactNode[] = [];
+  if (sanitizedHtml && typeof DOMParser !== "undefined") {
+    const doc = new DOMParser().parseFromString(sanitizedHtml, "text/html");
+    renderedBlocks = Array.from(doc.body.childNodes).map((node, idx) =>
+      renderDomNode(node, `blk-${idx}`, preview, referrals, markLink),
     );
-  });
+  }
 
   if (!hasInlineLinks && fallbackUrl && isSafeBlogTarget(fallbackUrl)) {
-    if (!source.trim()) {
+    if (!sanitizedHtml) {
       const label = fallbackLabel || "Learn more";
       return (
         <p className="blog-note__text">

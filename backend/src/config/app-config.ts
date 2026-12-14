@@ -51,6 +51,8 @@ export class AppConfig {
   readonly ADMIN_KICK_USERS: string;
   readonly STREAMER_EMAILS: string;
   readonly STREAMER_KICK_USERS: string;
+  readonly GIPHY_API_KEY: string;
+  readonly KLIPY_API_KEY: string;
 
   constructor(env: Record<string, unknown> = {}, paths?: AppPaths) {
     const port = Number(env.PORT);
@@ -75,5 +77,7 @@ export class AppConfig {
     this.ADMIN_KICK_USERS = str(env.ADMIN_KICK_USERS);
     this.STREAMER_EMAILS = str(env.STREAMER_EMAILS);
     this.STREAMER_KICK_USERS = str(env.STREAMER_KICK_USERS);
+    this.GIPHY_API_KEY = str(env.GIPHY_API_KEY);
+    this.KLIPY_API_KEY = str(env.KLIPY_API_KEY);
   }
 }

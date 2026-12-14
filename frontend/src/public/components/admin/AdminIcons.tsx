@@ -434,3 +434,174 @@ export function IconChat(props: IconProps) {
     </Svg>
   );
 }
+
+export function IconUnderline(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6 4v6a6 6 0 0 0 12 0V4" />
+      <line x1={4} y1={20} x2={20} y2={20} />
+    </Svg>
+  );
+}
+
+export function IconStrike(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M16 4H9a3 3 0 0 0-2.83 4" />
+      <path d="M14 12a4 4 0 0 1 0 8H6" />
+      <line x1={4} y1={12} x2={20} y2={12} />
+    </Svg>
+  );
+}
+
+export function IconTextColor(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5 17 12 4l7 13" />
+      <path d="M7.5 13h9" />
+    </Svg>
+  );
+}
+
+export function IconAlignLeft(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <line x1={3} y1={6} x2={21} y2={6} />
+      <line x1={3} y1={12} x2={15} y2={12} />
+      <line x1={3} y1={18} x2={18} y2={18} />
+    </Svg>
+  );
+}
+
+export function IconAlignCenter(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <line x1={3} y1={6} x2={21} y2={6} />
+      <line x1={6} y1={12} x2={18} y2={12} />
+      <line x1={4} y1={18} x2={20} y2={18} />
+    </Svg>
+  );
+}
+
+export function IconAlignRight(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <line x1={3} y1={6} x2={21} y2={6} />
+      <line x1={9} y1={12} x2={21} y2={12} />
+      <line x1={6} y1={18} x2={21} y2={18} />
+    </Svg>
+  );
+}
+
+export function IconAlignJustify(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <line x1={3} y1={6} x2={21} y2={6} />
+      <line x1={3} y1={12} x2={21} y2={12} />
+      <line x1={3} y1={18} x2={21} y2={18} />
+    </Svg>
+  );
+}
+
+export function IconListOrdered(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <line x1={10} y1={6} x2={21} y2={6} />
+      <line x1={10} y1={12} x2={21} y2={12} />
+      <line x1={10} y1={18} x2={21} y2={18} />
+      <path d="M4 6h1v4" />
+      <path d="M4 10h2" />
+      <path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1" />
+    </Svg>
+  );
+}
+
+export function IconUndo(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3 7v6h6" />
+      <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13" />
+    </Svg>
+  );
+}
+
+export function IconRedo(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M21 7v6h-6" />
+      <path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7" />
+    </Svg>
+  );
+}
+
+export function IconEraser(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" />
+      <path d="M22 21H7" />
+      <path d="m5 11 9 9" />
+    </Svg>
+  );
+}
+
+export function IconCode(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <polyline points="16 18 22 12 16 6" />
+      <polyline points="8 6 2 12 8 18" />
+    </Svg>
+  );
+}
+
+export function IconImage(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x={3} y={3} width={18} height={18} rx={2} ry={2} />
+      <circle cx={9} cy={9} r={2} />
+      <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+    </Svg>
+  );
+}
+
+export function IconMaximize(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <polyline points="15 3 21 3 21 9" />
+      <polyline points="9 21 3 21 3 15" />
+      <line x1={21} y1={3} x2={14} y2={10} />
+      <line x1={3} y1={21} x2={10} y2={14} />
+    </Svg>
+  );
+}
+
+export function IconMinimize(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <polyline points="4 14 10 14 10 20" />
+      <polyline points="20 10 14 10 14 4" />
+      <line x1={14} y1={10} x2={21} y2={3} />
+      <line x1={3} y1={21} x2={10} y2={14} />
+    </Svg>
+  );
+}
+
+export function IconDivider(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <line x1={3} y1={12} x2={21} y2={12} />
+      <path d="M8 6h8" />
+      <path d="M8 18h8" />
+    </Svg>
+  );
+}
+
+export function IconLineHeight(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m6 4 2 2-2-2-2 2 2-2v16l-2-2 2 2 2-2" />
+      <line x1={12} y1={7} x2={21} y2={7} />
+      <line x1={12} y1={12} x2={21} y2={12} />
+      <line x1={12} y1={17} x2={21} y2={17} />
+    </Svg>
+  );
+}

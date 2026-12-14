@@ -23,7 +23,7 @@ import {
 import { useSession } from "../state/session";
 import { useUi } from "../state/ui";
 import { Drawer } from "./Drawer";
-import { GambleChatIcon, GambleChatPanel } from "./GambleChatPanel";
+import { RefChatIcon, RefChatPanel } from "./RefChatPanel";
 import { Footer } from "./Footer";
 import { LoadingScreen } from "./LoadingScreen";
 import { AuthDialog } from "./AuthDialog";
@@ -385,23 +385,23 @@ function KickChat({ channel }: { channel: string }) {
   const { account, accountRev } = useSession();
   const chatEntered = useEntranceReady();
   const logRef = useRef<HTMLDivElement | null>(null);
-  const [gambleUnread, setGambleUnread] = useState(false);
+  const [refUnread, setRefUnread] = useState(false);
   const [messages, setMessages] = useState<KickMessage[]>([]);
   const [chatAvatars, setChatAvatars] = useState<Record<string, string>>({});
   const [initialLoading, setInitialLoading] = useState<boolean>(Boolean(channel));
   const [statusText, setStatusText] = useState<string>("");
 
   const switchMode = useCallback(
-    (next: "kick" | "gamble") => {
+    (next: "kick" | "ref") => {
       setChatMode(next);
-      if (next === "gamble") setGambleUnread(false);
+      if (next === "ref") setRefUnread(false);
     },
     [setChatMode],
   );
 
   useEffect(() => {
-    if (chatMode === "gamble") {
-      setGambleUnread(false);
+    if (chatMode === "ref") {
+      setRefUnread(false);
     }
   }, [chatMode]);
 
@@ -615,15 +615,15 @@ function KickChat({ channel }: { channel: string }) {
             <button
               type="button"
               role="tab"
-              aria-selected={chatMode === "gamble"}
-              aria-controls="gamble-chat-panel"
-              className={`kick-chat__tab${chatMode === "gamble" ? " is-active" : ""}`}
+              aria-selected={chatMode === "ref"}
+              aria-controls="ref-chat-panel"
+              className={`kick-chat__tab${chatMode === "ref" ? " is-active" : ""}`}
               tabIndex={chatOpen ? 0 : -1}
-              onClick={() => switchMode("gamble")}
+              onClick={() => switchMode("ref")}
             >
-              <GambleChatIcon size={16} />
-              <span>Gamble Chat</span>
-              {gambleUnread && chatMode !== "gamble" && (
+              <RefChatIcon size={15} />
+              <span>Ref Chat</span>
+              {refUnread && chatMode !== "ref" && (
                 <span className="kick-chat__dot" aria-label="New messages" />
               )}
             </button>
@@ -633,7 +633,7 @@ function KickChat({ channel }: { channel: string }) {
             className="kick-chat__hide"
             data-kick-chat-toggle
             aria-expanded={chatOpen}
-            aria-controls={chatMode === "kick" ? "kick-chat-log" : "gamble-chat-panel"}
+            aria-controls={chatMode === "kick" ? "kick-chat-log" : "ref-chat-panel"}
             aria-label="Hide chat"
             tabIndex={chatOpen ? 0 : -1}
             onClick={() => setChat(!chatOpen)}
@@ -706,10 +706,10 @@ function KickChat({ channel }: { channel: string }) {
             })
           )}
         </div>
-        <GambleChatPanel
-          active={chatMode === "gamble"}
+        <RefChatPanel
+          active={chatMode === "ref"}
           chatOpen={chatOpen}
-          onUnreadChange={setGambleUnread}
+          onUnreadChange={setRefUnread}
         />
       </aside>
       <button
@@ -717,13 +717,14 @@ function KickChat({ channel }: { channel: string }) {
         className={`kick-chat__show${chatEntered ? " is-chat-in" : ""}`}
         data-kick-chat-toggle
         aria-expanded={chatOpen}
-        aria-controls={chatMode === "kick" ? "kick-chat-log" : "gamble-chat-panel"}
+        aria-controls={chatMode === "kick" ? "kick-chat-log" : "ref-chat-panel"}
         aria-label="Show chat"
         tabIndex={chatOpen ? -1 : 0}
         onClick={() => setChat(!chatOpen)}
       >
         <img
-          src={chatMode === "gamble" ? "/img/icons/gamble-chat.webp" : "/img/brand/kick-logo-k.svg"}
+          className={chatMode === "ref" ? "rchat-mark" : undefined}
+          src={chatMode === "ref" ? "/img/icons/nav-ref-chat.webp" : "/img/brand/kick-logo-k.svg"}
           alt=""
           width={24}
           height={24}

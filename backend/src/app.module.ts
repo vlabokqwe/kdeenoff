@@ -7,7 +7,7 @@ import { ConfigModule } from "./config/config.module";
 import { CronModule } from "./cron/cron.module";
 import { DatabaseModule } from "./database/database.module";
 import { DevAccountModule } from "./dev-account/dev-account.module";
-import { GambleChatModule } from "./gamble-chat/gamble-chat.module";
+import { RefChatModule } from "./ref-chat/ref-chat.module";
 import { FrontendModule } from "./frontend/frontend.module";
 import { KickModule } from "./kick/kick.module";
 import { LeaderboardsModule } from "./leaderboards/leaderboards.module";
@@ -32,7 +32,7 @@ import { WagerGrowthModule } from "./wager-growth/wager-growth.module";
     AccountModule,
     DevAccountModule,
     BlogModule,
-    GambleChatModule,
+    RefChatModule,
     AdminModule,
     CronModule,
     FrontendModule,

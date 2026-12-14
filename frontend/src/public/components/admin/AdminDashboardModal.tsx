@@ -20,7 +20,7 @@ import {
   IconUsers,
 } from "./AdminIcons";
 import { AuditLogTab } from "./AuditLogTab";
-import { GambleChatTab } from "./GambleChatTab";
+import { RefChatTab } from "./RefChatTab";
 import { LeaderboardsTab } from "./LeaderboardsTab";
 import { BlogTab } from "./BlogTab";
 import { OverviewTab } from "./OverviewTab";
@@ -48,8 +48,8 @@ const TAB_META: Record<AdminTab, { title: string; subtitle: string }> = {
     subtitle: "Publish visual cards, highlighted inline text links, and page layout for /blog/",
   },
   chat: {
-    title: "Gamble Chat Studio",
-    subtitle: "Manage Gamble Chat messages, personas, moderation, and wager-gate rules",
+    title: "Ref Chat Studio",
+    subtitle: "Manage Ref Chat messages, personas, moderation, and wager-gate rules",
   },
   users: {
     title: "Community Accounts",
@@ -355,7 +355,7 @@ export default function AdminDashboardModal() {
               onClick={() => handleNavigateTab("chat")}
             >
               <IconChat size={17} />
-              <span>Gamble Chat</span>
+              <span>Ref Chat</span>
             </button>
 
             <button
@@ -532,7 +532,7 @@ export default function AdminDashboardModal() {
               )}
 
               {adminTab === "chat" && (
-                <GambleChatTab notify={notify} onChanged={handleDataChanged} />
+                <RefChatTab notify={notify} onChanged={handleDataChanged} />
               )}
 
               {adminTab === "users" && (

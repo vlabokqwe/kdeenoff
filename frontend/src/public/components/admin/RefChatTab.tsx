@@ -1,7 +1,17 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import { adminApi, errorCode } from "../../lib/api";
+import { BUILTIN_STICKERS, encodeChatMediaFile } from "../../lib/chatCatalog";
+import { renderRefChatContent } from "../../lib/chatFormat";
 import { safeAvatar } from "../../lib/format";
-import { hasAdminPermission } from "../../lib/types";
+import { hasAdminPermission, type RefChatMediaKind } from "../../lib/types";
 import { useSession } from "../../state/session";
 import {
   IconCheck,
@@ -9,6 +19,7 @@ import {
   IconPlus,
   IconRefresh,
   IconTrash,
+  IconUpload,
 } from "./AdminIcons";
 import {
   fmtDateTime,
@@ -16,13 +27,14 @@ import {
   fromLocalISO,
   relTime,
   toLocalISO,
+  type AdminChatCatalogItem,
   type AdminChatMessage,
   type AdminChatPersona,
   type AdminChatSettings,
   type ToastKind,
 } from "./adminTypes";
 
-interface GambleChatTabProps {
+interface RefChatTabProps {
   notify: (text: string, kind?: ToastKind) => void;
   onChanged: () => void;
 }
@@ -34,7 +46,7 @@ interface LeaderboardPlayerOption {
 
 type FeedFilter = "all" | "real" | "simulated";
 
-export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
+export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
   const { account } = useSession();
   const canStudio = hasAdminPermission(account, "chat_studio");
   const canModerate = hasAdminPermission(account, "chat_moderate") || canStudio;
@@ -42,6 +54,7 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
   const [messages, setMessages] = useState<AdminChatMessage[]>([]);
   const [personas, setPersonas] = useState<AdminChatPersona[]>([]);
   const [lbPlayers, setLbPlayers] = useState<LeaderboardPlayerOption[]>([]);
+  const [catalog, setCatalog] = useState<AdminChatCatalogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<FeedFilter>("all");
 
@@ -60,14 +73,37 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
   const [content, setContent] = useState("");
   const [sendTime, setSendTime] = useState("");
   const [pinMsg, setPinMsg] = useState(false);
+  const [replyTarget, setReplyTarget] = useState<AdminChatMessage | null>(null);
+  const [mentionReply, setMentionReply] = useState(true);
+  const [mediaKind, setMediaKind] = useState<RefChatMediaKind>("");
+  const [mediaUrl, setMediaUrl] = useState("");
+  const [mediaAlt, setMediaAlt] = useState("");
+  const [stickerDrawerOpen, setStickerDrawerOpen] = useState(false);
+  const [uploadingComposeMedia, setUploadingComposeMedia] = useState(false);
   const [sending, setSending] = useState(false);
   const [savingPersona, setSavingPersona] = useState(false);
+  const composeFileRef = useRef<HTMLInputElement | null>(null);
+
+  // GIF & Sticker Library
+  const [catalogTab, setCatalogTab] = useState<"gif" | "sticker">("gif");
+  const [catTitle, setCatTitle] = useState("");
+  const [catCategory, setCatCategory] = useState("Community");
+  const [catTags, setCatTags] = useState("");
+  const [catUrl, setCatUrl] = useState("");
+  const [uploadingCatalogMedia, setUploadingCatalogMedia] = useState(false);
+  const [savingCatalog, setSavingCatalog] = useState(false);
+  const catalogFileRef = useRef<HTMLInputElement | null>(null);
 
   // Wager Gate & Chat Settings
   const [minWagerDollars, setMinWagerDollars] = useState("0.01");
   const [locked, setLocked] = useState(false);
   const [autoSimEnabled, setAutoSimEnabled] = useState(false);
   const [autoSimIntervalSec, setAutoSimIntervalSec] = useState("90");
+  const [gifProvider, setGifProvider] = useState<"auto" | "klipy" | "giphy" | "none">("auto");
+  const [gifApiKeyInput, setGifApiKeyInput] = useState("");
+  const [hasGifApiKey, setHasGifApiKey] = useState(false);
+  const [envGifProvider, setEnvGifProvider] = useState<"" | "klipy" | "giphy">("");
+  const [clearGifKeyRequested, setClearGifKeyRequested] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [clearingMode, setClearingMode] = useState<string | null>(null);
 
@@ -78,19 +114,26 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
         messages?: AdminChatMessage[];
         personas?: AdminChatPersona[];
         leaderboardPlayers?: LeaderboardPlayerOption[];
+        catalog?: AdminChatCatalogItem[];
         settings?: AdminChatSettings;
       }>("/api/admin/chat");
       setMessages(Array.isArray(res.messages) ? res.messages : []);
       setPersonas(Array.isArray(res.personas) ? res.personas : []);
       setLbPlayers(Array.isArray(res.leaderboardPlayers) ? res.leaderboardPlayers : []);
+      setCatalog(Array.isArray(res.catalog) ? res.catalog : []);
       if (res.settings) {
         setMinWagerDollars((res.settings.minWageredCents / 100).toFixed(2));
         setLocked(Boolean(res.settings.locked));
         setAutoSimEnabled(Boolean(res.settings.autoSimEnabled));
         setAutoSimIntervalSec(String(res.settings.autoSimIntervalSec || 90));
+        setGifProvider(res.settings.gifProvider || "auto");
+        setHasGifApiKey(Boolean(res.settings.hasGifApiKey));
+        setEnvGifProvider(res.settings.envGifProvider || "");
+        setGifApiKeyInput("");
+        setClearGifKeyRequested(false);
       }
     } catch (err) {
-      notify(`Failed to load Gamble Chat: ${errorCode(err)}`, "error");
+      notify(`Failed to load Ref Chat: ${errorCode(err)}`, "error");
     } finally {
       setLoading(false);
     }
@@ -114,10 +157,102 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
     setAuthorAvatar("");
   };
 
+  const handleComposeFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingComposeMedia(true);
+    try {
+      const encoded = await encodeChatMediaFile(file);
+      const res = await adminApi<{ ok?: boolean; url?: string }>("/api/admin/chat/media", {
+        method: "POST",
+        body: { dataUrl: encoded.dataUrl },
+      });
+      if (!res.url) throw new Error("Upload failed");
+      setMediaUrl(res.url);
+      setMediaKind(encoded.isGif ? "gif" : "image");
+      setMediaAlt(encoded.name.slice(0, 60));
+      setStickerDrawerOpen(false);
+      notify("Media uploaded and attached", "success");
+    } catch (err) {
+      notify(`Upload failed: ${errorCode(err)}`, "error");
+    } finally {
+      setUploadingComposeMedia(false);
+    }
+  };
+
+  const handleCatalogFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingCatalogMedia(true);
+    try {
+      const encoded = await encodeChatMediaFile(file);
+      const res = await adminApi<{ ok?: boolean; url?: string }>("/api/admin/chat/media", {
+        method: "POST",
+        body: { dataUrl: encoded.dataUrl },
+      });
+      if (!res.url) throw new Error("Upload failed");
+      setCatUrl(res.url);
+      if (!catTitle.trim()) {
+        setCatTitle(file.name.replace(/\.[^.]+$/, "").slice(0, 60));
+      }
+      notify("Uploaded media to catalog form", "success");
+    } catch (err) {
+      notify(`Upload failed: ${errorCode(err)}`, "error");
+    } finally {
+      setUploadingCatalogMedia(false);
+    }
+  };
+
+  const handleAddCatalogItem = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!catTitle.trim() || !catUrl.trim()) {
+      notify("Title and media URL are required", "error");
+      return;
+    }
+    setSavingCatalog(true);
+    try {
+      await adminApi("/api/admin/chat/catalog", {
+        method: "POST",
+        body: {
+          kind: catalogTab,
+          title: catTitle.trim(),
+          category: catalogTab === "gif" ? catCategory : "Stickers",
+          tags: catTags.trim(),
+          url: catUrl.trim(),
+        },
+      });
+      setCatTitle("");
+      setCatTags("");
+      setCatUrl("");
+      await load();
+      onChanged();
+      notify(`Added custom ${catalogTab === "gif" ? "GIF" : "sticker"}`, "success");
+    } catch (err) {
+      notify(`Add failed: ${errorCode(err)}`, "error");
+    } finally {
+      setSavingCatalog(false);
+    }
+  };
+
+  const handleDeleteCatalogItem = async (id: number) => {
+    try {
+      await adminApi(`/api/admin/chat/catalog/${id}`, { method: "DELETE" });
+      await load();
+      onChanged();
+      notify("Removed catalog item", "info");
+    } catch (err) {
+      notify(`Delete failed: ${errorCode(err)}`, "error");
+    }
+  };
+
   const handleSend = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (!authorName.trim() || !content.trim()) {
-      notify("Author name and message are required", "error");
+    const cleanUrl = mediaUrl.trim();
+    const cleanContent = content.trim();
+    if (!authorName.trim() || (!cleanContent && !cleanUrl)) {
+      notify("Author name and either message text or media are required", "error");
       return;
     }
     let createdAt: number | undefined;
@@ -138,17 +273,36 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
           author_badge: authorBadge,
           author_color: authorColor.trim(),
           author_avatar: authorAvatar.trim(),
-          content: content.trim(),
+          content: cleanContent,
           pinned: pinMsg,
+          ...(cleanUrl
+            ? {
+                media_url: cleanUrl,
+                media_kind: mediaKind || (/\.gif(\?|$)/i.test(cleanUrl) ? "gif" : "image"),
+                media_alt: mediaAlt.trim(),
+              }
+            : {}),
+          ...(replyTarget
+            ? {
+                reply_to_id: replyTarget.id,
+                mention_reply: mentionReply,
+              }
+            : {}),
           ...(createdAt !== undefined ? { created_at: createdAt } : {}),
         },
       });
       setContent("");
       setSendTime("");
       setPinMsg(false);
+      setReplyTarget(null);
+      setMentionReply(true);
+      setMediaKind("");
+      setMediaUrl("");
+      setMediaAlt("");
+      setStickerDrawerOpen(false);
       await load();
       onChanged();
-      notify("Sent Gamble Chat message", "success");
+      notify("Sent Ref Chat message", "success");
     } catch (err) {
       notify(`Send failed: ${errorCode(err)}`, "error");
     } finally {
@@ -208,6 +362,20 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
     }
   };
 
+  const handleClearReactions = async (id: number) => {
+    try {
+      await adminApi(`/api/admin/chat/messages/${id}/reactions`, {
+        method: "POST",
+        body: { clear: true },
+      });
+      setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, reactions: [] } : m)));
+      onChanged();
+      notify("Cleared reactions", "info");
+    } catch (err) {
+      notify(`Failed to clear reactions: ${errorCode(err)}`, "error");
+    }
+  };
+
   const startEditingMessage = (msg: AdminChatMessage) => {
     const iso = toLocalISO(msg.created_at);
     setEditingMsgId(msg.id);
@@ -227,9 +395,9 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
     setEditingOrigTimeIso("");
   };
 
-  const handleSaveEdit = async (id: number) => {
+  const handleSaveEdit = async (msg: AdminChatMessage) => {
     const clean = editingText.trim();
-    if (!clean) {
+    if (!clean && !msg.media_url) {
       notify("Message content is required", "error");
       return;
     }
@@ -245,14 +413,14 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
     setSavingEdit(true);
     try {
       const res = await adminApi<{ ok?: boolean; message?: AdminChatMessage }>(
-        `/api/admin/chat/messages/${id}`,
+        `/api/admin/chat/messages/${msg.id}`,
         { method: "PATCH", body: patchBody },
       );
       if (res.message) {
         const updated = res.message;
         setMessages((prev) =>
           prev
-            .map((m) => (m.id === id ? updated : m))
+            .map((m) => (m.id === msg.id ? updated : m))
             .sort((a, b) => (a.created_at - b.created_at) || (a.id - b.id)),
         );
       } else {
@@ -275,6 +443,7 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
     try {
       await adminApi(`/api/admin/chat/messages/${id}`, { method: "DELETE" });
       setMessages((prev) => prev.filter((m) => m.id !== id));
+      if (replyTarget?.id === id) setReplyTarget(null);
       onChanged();
     } catch (err) {
       notify(`Delete failed: ${errorCode(err)}`, "error");
@@ -288,6 +457,7 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
         method: "POST",
         body: { mode },
       });
+      setReplyTarget(null);
       await load();
       onChanged();
       notify(`Cleared ${res.deleted ?? 0} messages`, "info");
@@ -307,24 +477,40 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
     }
     setSavingSettings(true);
     try {
+      const body: Record<string, unknown> = {
+        minWageredCents: Math.round(dollars * 100),
+        locked,
+        autoSimEnabled,
+        autoSimIntervalSec: Math.max(15, Math.min(3600, Number(autoSimIntervalSec) || 90)),
+        gifProvider,
+      };
+      if (clearGifKeyRequested) {
+        body.gifApiKey = "";
+      } else if (gifApiKeyInput.trim()) {
+        body.gifApiKey = gifApiKeyInput.trim();
+      }
       await adminApi("/api/admin/chat/settings", {
         method: "PUT",
-        body: {
-          minWageredCents: Math.round(dollars * 100),
-          locked,
-          autoSimEnabled,
-          autoSimIntervalSec: Math.max(15, Math.min(3600, Number(autoSimIntervalSec) || 90)),
-        },
+        body,
       });
       await load();
       onChanged();
-      notify("Gamble Chat settings saved", "success");
+      notify("Ref Chat settings saved", "success");
     } catch (err) {
       notify(`Save failed: ${errorCode(err)}`, "error");
     } finally {
       setSavingSettings(false);
     }
   };
+
+  const customStickers = useMemo(
+    () => catalog.filter((c) => c.kind === "sticker"),
+    [catalog],
+  );
+  const activeCatalogItems = useMemo(
+    () => catalog.filter((c) => c.kind === catalogTab),
+    [catalog, catalogTab],
+  );
 
   const filteredMessages = useMemo(() => {
     return messages.filter((m) => {
@@ -339,12 +525,12 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
       <div className="kadm-toolbar">
         <div>
           <h2 className="kadm-section-title">
-            {canStudio ? "Gamble Chat Studio" : "Gamble Chat Moderation"}
+            {canStudio ? "Ref Chat Studio" : "Ref Chat Moderation"}
           </h2>
           <p className="kadm-muted">
             {canStudio
-              ? "Post as personas or leaderboard contenders, edit or moderate messages, and configure wager-gate rules."
-              : "Edit, pin/unpin, and delete messages in the Gamble Chat feed."}
+              ? "Post as personas or leaderboard contenders, manage custom GIFs & stickers, moderate messages, and configure wager-gate rules."
+              : "Edit, pin/unpin, and delete messages in the Ref Chat feed."}
           </p>
         </div>
         <div className="kadm-toolbar__actions">
@@ -363,7 +549,7 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
         className="kadm-chat-studio"
         style={!canStudio ? { gridTemplateColumns: "1fr" } : undefined}
       >
-        {/* Left: Composer + Settings */}
+        {/* Left: Composer + Library + Settings */}
         {canStudio && (
         <div className="kadm-stack">
           <form className="kadm-card kadm-panel" onSubmit={(e) => void handleSend(e)}>
@@ -416,6 +602,33 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
                   ))}
                 </select>
               </label>
+            )}
+
+            {replyTarget && (
+              <div className="kadm-chat-reply-banner">
+                <div>
+                  <strong>Replying to @{replyTarget.author_name}</strong>
+                  <span className="kadm-muted" style={{ marginLeft: 8 }}>
+                    {replyTarget.content || (replyTarget.media_kind ? `[${replyTarget.media_kind}]` : "")}
+                  </span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`kadm-btn kadm-btn--xs ${mentionReply ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
+                    onClick={() => setMentionReply((v) => !v)}
+                  >
+                    @ {mentionReply ? "ON" : "OFF"}
+                  </button>
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                    onClick={() => setReplyTarget(null)}
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
             )}
 
             <div className="kadm-form-grid">
@@ -486,7 +699,7 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
                   className="kadm-textarea"
                   rows={3}
                   maxLength={320}
-                  placeholder="Write message for Gamble Chat…"
+                  placeholder="Write message for Ref Chat… (@name to mention)"
                   value={content}
                   onChange={(e) => setContent(e.target.value)}
                   onKeyDown={(e) => {
@@ -497,6 +710,99 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
                   }}
                 />
               </label>
+
+              <div className="kadm-field kadm-field--full">
+                <span className="kadm-field__label">Media / Sticker Attachment (Optional)</span>
+                <input
+                  ref={composeFileRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  hidden
+                  onChange={(e) => void handleComposeFileChange(e)}
+                />
+                <div className="kadm-chat-media-row">
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                    disabled={uploadingComposeMedia}
+                    onClick={() => composeFileRef.current?.click()}
+                  >
+                    <IconUpload size={13} />
+                    <span>{uploadingComposeMedia ? "Uploading…" : "Upload Image/GIF"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`kadm-btn kadm-btn--xs ${stickerDrawerOpen ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
+                    onClick={() => setStickerDrawerOpen((v) => !v)}
+                  >
+                    <span>Pick Sticker</span>
+                  </button>
+                  <input
+                    type="text"
+                    className="kadm-input kadm-input--compact"
+                    placeholder="Or paste /img/... or https:// GIF/image URL"
+                    value={mediaUrl}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMediaUrl(val);
+                      if (!val.trim()) {
+                        setMediaKind("");
+                        setMediaAlt("");
+                      } else if (!mediaKind) {
+                        setMediaKind(/\.gif(\?|$)/i.test(val) ? "gif" : "image");
+                      }
+                    }}
+                  />
+                  {mediaUrl && (
+                    <button
+                      type="button"
+                      className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                      onClick={() => {
+                        setMediaUrl("");
+                        setMediaKind("");
+                        setMediaAlt("");
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                {mediaUrl && (
+                  <div className="kadm-chat-media-preview">
+                    <img src={mediaUrl} alt={mediaAlt || "Attachment"} />
+                    <div>
+                      <strong>{(mediaKind || "image").toUpperCase()}</strong>
+                      <span>{mediaAlt || mediaUrl}</span>
+                    </div>
+                  </div>
+                )}
+
+                {stickerDrawerOpen && (
+                  <div className="kadm-chat-sticker-tray">
+                    {[
+                      ...customStickers.map((s) => ({ title: s.title, url: s.url })),
+                      ...BUILTIN_STICKERS.map((s) => ({ title: s.title, url: s.url })),
+                    ].map((s) => (
+                      <button
+                        key={`${s.title}-${s.url}`}
+                        type="button"
+                        className="kadm-chat-sticker-btn"
+                        title={s.title}
+                        onClick={() => {
+                          setMediaKind("sticker");
+                          setMediaUrl(s.url);
+                          setMediaAlt(s.title);
+                          setStickerDrawerOpen(false);
+                        }}
+                      >
+                        <img src={s.url} alt={s.title} loading="lazy" />
+                        <span>{s.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <div className="kadm-field kadm-field--full">
                 <span className="kadm-field__label">Message Time (Optional)</span>
@@ -566,13 +872,157 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
                 <button
                   type="submit"
                   className="kadm-btn kadm-btn--primary kadm-btn--sm"
-                  disabled={sending || !content.trim()}
+                  disabled={sending || (!content.trim() && !mediaUrl.trim())}
                 >
                   <IconCheck size={14} />
                   <span>{sending ? "Sending…" : "Send Message"}</span>
                 </button>
               </div>
             </div>
+          </form>
+
+          {/* GIF & Sticker Library */}
+          <form className="kadm-card kadm-panel" onSubmit={(e) => void handleAddCatalogItem(e)}>
+            <div className="kadm-panel__head">
+              <h3 className="kadm-panel__title">GIF &amp; Sticker Library</h3>
+              <div className="kadm-seg">
+                {(
+                  [
+                    ["gif", "GIFs"],
+                    ["sticker", "Stickers"],
+                  ] as const
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`kadm-seg__btn${catalogTab === k ? " is-active" : ""}`}
+                    onClick={() => setCatalogTab(k)}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <input
+              ref={catalogFileRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              hidden
+              onChange={(e) => void handleCatalogFileChange(e)}
+            />
+
+            <div className="kadm-form-grid">
+              <label className="kadm-field">
+                <span className="kadm-field__label">Title</span>
+                <input
+                  type="text"
+                  className="kadm-input"
+                  maxLength={60}
+                  placeholder={catalogTab === "gif" ? "e.g. Max Win Dance" : "e.g. Hype Monkey"}
+                  value={catTitle}
+                  onChange={(e) => setCatTitle(e.target.value)}
+                />
+              </label>
+
+              {catalogTab === "gif" ? (
+                <label className="kadm-field">
+                  <span className="kadm-field__label">Category</span>
+                  <select
+                    className="kadm-select"
+                    value={catCategory}
+                    onChange={(e) => setCatCategory(e.target.value)}
+                  >
+                    <option value="Community">Community</option>
+                    <option value="Wins">Wins</option>
+                    <option value="Hype">Hype</option>
+                    <option value="Reactions">Reactions</option>
+                    <option value="Raffles">Raffles</option>
+                  </select>
+                </label>
+              ) : (
+                <label className="kadm-field">
+                  <span className="kadm-field__label">Tags (Optional)</span>
+                  <input
+                    type="text"
+                    className="kadm-input"
+                    maxLength={120}
+                    placeholder="hype, gg, win"
+                    value={catTags}
+                    onChange={(e) => setCatTags(e.target.value)}
+                  />
+                </label>
+              )}
+
+              {catalogTab === "gif" && (
+                <label className="kadm-field kadm-field--full">
+                  <span className="kadm-field__label">Search Tags (Optional)</span>
+                  <input
+                    type="text"
+                    className="kadm-input"
+                    maxLength={120}
+                    placeholder="jackpot celebration bonus"
+                    value={catTags}
+                    onChange={(e) => setCatTags(e.target.value)}
+                  />
+                </label>
+              )}
+
+              <div className="kadm-field kadm-field--full">
+                <span className="kadm-field__label">Image / GIF File or URL</span>
+                <div className="kadm-chat-media-row">
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                    disabled={uploadingCatalogMedia}
+                    onClick={() => catalogFileRef.current?.click()}
+                  >
+                    <IconUpload size={13} />
+                    <span>{uploadingCatalogMedia ? "Uploading…" : "Upload"}</span>
+                  </button>
+                  <input
+                    type="text"
+                    className="kadm-input kadm-input--compact"
+                    placeholder="https://... or /api/chat/ref/media/..."
+                    value={catUrl}
+                    onChange={(e) => setCatUrl(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="kadm-form-foot" style={{ marginBottom: activeCatalogItems.length ? 12 : 0 }}>
+              <button
+                type="submit"
+                className="kadm-btn kadm-btn--primary kadm-btn--sm"
+                disabled={savingCatalog || !catTitle.trim() || !catUrl.trim()}
+              >
+                <IconPlus size={14} />
+                <span>{savingCatalog ? "Adding…" : `Add ${catalogTab === "gif" ? "GIF" : "Sticker"}`}</span>
+              </button>
+            </div>
+
+            {activeCatalogItems.length > 0 && (
+              <div className="kadm-chat-catalog-grid">
+                {activeCatalogItems.map((item) => (
+                  <div key={item.id} className="kadm-chat-catalog-item">
+                    <img src={item.preview_url || item.url} alt={item.title} loading="lazy" />
+                    <div className="kadm-chat-catalog-item__info">
+                      <strong>{item.title}</strong>
+                      <span>{item.category}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="kadm-icon-btn"
+                      title="Delete item"
+                      onClick={() => void handleDeleteCatalogItem(item.id)}
+                    >
+                      <IconTrash size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </form>
 
           <form className="kadm-card kadm-panel" onSubmit={(e) => void handleSaveSettings(e)}>
@@ -613,7 +1063,7 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
                 <div>
                   <strong>Auto Chatter Simulation</strong>
                   <span className="kadm-field__hint">
-                    Periodically post ambient messages from saved Gamble Chat personas.
+                    Periodically post ambient messages from saved Ref Chat personas.
                   </span>
                 </div>
                 <input
@@ -636,6 +1086,62 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
                   />
                 </label>
               )}
+
+              <label className="kadm-field">
+                <span className="kadm-field__label">GIF Search Provider</span>
+                <select
+                  className="kadm-select"
+                  value={gifProvider}
+                  onChange={(e) =>
+                    setGifProvider(e.target.value as "auto" | "klipy" | "giphy" | "none")
+                  }
+                >
+                  <option value="auto">Auto (Env / Key)</option>
+                  <option value="klipy">KLIPY API</option>
+                  <option value="giphy">GIPHY API</option>
+                  <option value="none">Local Library Only</option>
+                </select>
+              </label>
+
+              <div className="kadm-field">
+                <span className="kadm-field__label">GIF API Key (Optional)</span>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <input
+                    type="password"
+                    className="kadm-input"
+                    autoComplete="off"
+                    placeholder={
+                      clearGifKeyRequested
+                        ? "Key will be cleared on save"
+                        : hasGifApiKey
+                          ? "Saved (enter new key to replace)"
+                          : "KLIPY or GIPHY API key…"
+                    }
+                    value={gifApiKeyInput}
+                    onChange={(e) => {
+                      setGifApiKeyInput(e.target.value);
+                      if (clearGifKeyRequested) setClearGifKeyRequested(false);
+                    }}
+                  />
+                  {hasGifApiKey && !clearGifKeyRequested && (
+                    <button
+                      type="button"
+                      className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                      onClick={() => {
+                        setClearGifKeyRequested(true);
+                        setGifApiKeyInput("");
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <span className="kadm-field__hint">
+                  {envGifProvider
+                    ? `Env key detected for ${envGifProvider.toUpperCase()}.`
+                    : "Built-in & custom GIFs always work without a key."}
+                </span>
+              </div>
             </div>
 
             <div className="kadm-form-foot">
@@ -708,6 +1214,7 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
                 .reverse()
                 .map((msg) => {
                   const avatar = safeAvatar(msg.author_avatar);
+                  const reactions = msg.reactions || [];
                   return (
                     <div
                       key={msg.id}
@@ -748,46 +1255,78 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
                             </span>
                           )}
                         </div>
-                        {canModerate && (
+                        {(canModerate || canStudio) && (
                           <div className="kadm-row-actions">
-                            <button
-                              type="button"
-                              className="kadm-btn kadm-btn--ghost kadm-btn--xs"
-                              onClick={() => startEditingMessage(msg)}
-                            >
-                              <IconEdit size={12} />
-                              <span>Edit</span>
-                            </button>
-                            <button
-                              type="button"
-                              className="kadm-btn kadm-btn--ghost kadm-btn--xs"
-                              onClick={() => void handleTogglePin(msg)}
-                            >
-                              {msg.pinned ? "Unpin" : "Pin"}
-                            </button>
-                            <button
-                              type="button"
-                              className="kadm-icon-btn"
-                              title="Delete message"
-                              onClick={() => void handleDeleteMessage(msg.id)}
-                            >
-                              <IconTrash size={13} />
-                            </button>
+                            {canStudio && (
+                              <button
+                                type="button"
+                                className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                                onClick={() => setReplyTarget(msg)}
+                              >
+                                Reply
+                              </button>
+                            )}
+                            {canModerate && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                                  onClick={() => startEditingMessage(msg)}
+                                >
+                                  <IconEdit size={12} />
+                                  <span>Edit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                                  onClick={() => void handleTogglePin(msg)}
+                                >
+                                  {msg.pinned ? "Unpin" : "Pin"}
+                                </button>
+                                {reactions.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                                    onClick={() => void handleClearReactions(msg.id)}
+                                  >
+                                    Clear Reacts
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="kadm-icon-btn"
+                                  title="Delete message"
+                                  onClick={() => void handleDeleteMessage(msg.id)}
+                                >
+                                  <IconTrash size={13} />
+                                </button>
+                              </>
+                            )}
                           </div>
                         )}
                       </div>
+
+                      {msg.reply && (
+                        <div className="kadm-chat-item__reply">
+                          {msg.reply.deleted
+                            ? "Replying to deleted message"
+                            : `Replying to @${msg.reply.author_name}: ${msg.reply.preview || "Message"}`}
+                        </div>
+                      )}
+
                       {editingMsgId === msg.id ? (
                         <form
                           className="kadm-chat-edit"
                           onSubmit={(e) => {
                             e.preventDefault();
-                            void handleSaveEdit(msg.id);
+                            void handleSaveEdit(msg);
                           }}
                         >
                           <input
                             type="text"
                             className="kadm-input kadm-input--compact"
                             maxLength={320}
+                            placeholder={msg.media_url ? "Optional caption…" : "Message text…"}
                             value={editingText}
                             disabled={savingEdit}
                             autoFocus
@@ -848,7 +1387,7 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
                               <button
                                 type="submit"
                                 className="kadm-btn kadm-btn--primary kadm-btn--xs"
-                                disabled={savingEdit || !editingText.trim()}
+                                disabled={savingEdit || (!editingText.trim() && !msg.media_url)}
                               >
                                 {savingEdit ? "Saving…" : "Save"}
                               </button>
@@ -869,7 +1408,41 @@ export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
                           </div>
                         </form>
                       ) : (
-                        <p className="kadm-chat-item__body">{msg.content}</p>
+                        <>
+                          {msg.content && (
+                            <p className="kadm-chat-item__body">
+                              {renderRefChatContent(msg.content)}
+                            </p>
+                          )}
+                          {msg.media_url && (
+                            <div className="kadm-chat-item__media">
+                              <img
+                                src={msg.media_url}
+                                alt={msg.media_alt || "Attachment"}
+                                className={
+                                  msg.media_kind === "sticker"
+                                    ? "kadm-chat-item__sticker"
+                                    : "kadm-chat-item__img"
+                                }
+                              />
+                              {msg.media_kind && (
+                                <span className="kadm-badge kadm-badge--muted">
+                                  {msg.media_kind.toUpperCase()}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          {reactions.length > 0 && (
+                            <div className="kadm-chat-item__reacts">
+                              {reactions.map((r) => (
+                                <span key={r.key} className="kadm-chat-item__react">
+                                  <img src={r.url} alt="" width={14} height={14} />
+                                  <span>{r.count}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   );

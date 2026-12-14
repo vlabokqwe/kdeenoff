@@ -37,16 +37,16 @@ const ROLE_TEMPLATES: readonly RoleTemplate[] = [
     name: "Chat Moderator",
     badge: "MOD",
     color: "#38BDF8",
-    description: "Edit, pin, and delete messages in Gamble Chat.",
+    description: "Edit, pin, and delete messages in Ref Chat.",
     permissions: ["chat_moderate"],
   },
   {
     key: "chat-manager",
-    label: "Gamble Chat Manager",
-    name: "Gamble Chat Manager",
+    label: "Ref Chat Manager",
+    name: "Ref Chat Manager",
     badge: "MOD",
     color: "#6366F1",
-    description: "Moderate Gamble Chat, compose persona messages, and manage chat wager-gate settings.",
+    description: "Moderate Ref Chat, compose persona messages, and manage chat wager-gate settings.",
     permissions: ["chat_moderate", "chat_studio"],
   },
   {
@@ -497,7 +497,7 @@ export function RolesTab({ notify, onChanged }: RolesTabProps) {
                 </label>
 
                 <label className="kadm-field">
-                  <span className="kadm-field__label">Gamble Chat Badge (Optional)</span>
+                  <span className="kadm-field__label">Ref Chat Badge (Optional)</span>
                   <input
                     type="text"
                     className="kadm-input"
@@ -507,7 +507,7 @@ export function RolesTab({ notify, onChanged }: RolesTabProps) {
                     onChange={(e) => setBadge(e.target.value.toUpperCase())}
                   />
                   <span className="kadm-field__hint">
-                    Shown next to this role&apos;s name in Gamble Chat.
+                    Shown next to this role&apos;s name in Ref Chat.
                   </span>
                 </label>
 

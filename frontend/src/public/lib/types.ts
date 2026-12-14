@@ -258,7 +258,7 @@ export interface BlogItem {
   updated_at: number;
 }
 
-  export type GambleChatEligibilityReason =
+export type RefChatEligibilityReason =
   | "eligible"
   | "admin"
   | "manual_allow"
@@ -268,7 +268,57 @@ export interface BlogItem {
   | "chat_locked"
   | "muted";
 
-export interface GambleChatMessage {
+export type RefChatMediaKind = "" | "image" | "gif" | "sticker";
+
+export interface RefChatReplyInfo {
+  id: number;
+  author_name: string;
+  author_avatar: string;
+  author_color: string;
+  preview: string;
+  media_kind: string;
+  deleted: boolean;
+}
+
+export interface RefChatReaction {
+  key: string;
+  label: string;
+  url: string;
+  count: number;
+  reacted: boolean;
+  users: string[];
+}
+
+export interface RefChatMentionUser {
+  name: string;
+  avatar: string;
+  color: string;
+  badge: string;
+}
+
+export interface RefChatCatalogItem {
+  id: number;
+  kind: "gif" | "sticker";
+  title: string;
+  tags: string;
+  category: string;
+  url: string;
+  preview_url: string;
+  sort_order: number;
+  created_at: number;
+}
+
+export interface RefChatGifItem {
+  id: string;
+  title: string;
+  category: string;
+  tags: string;
+  url: string;
+  previewUrl: string;
+  source: "builtin" | "custom" | "klipy" | "giphy";
+}
+
+export interface RefChatMessage {
   id: number;
   author_name: string;
   author_avatar: string;
@@ -277,25 +327,34 @@ export interface GambleChatMessage {
   content: string;
   pinned: number;
   created_at: number;
+  reply?: RefChatReplyInfo | null;
+  media_url?: string;
+  media_kind?: RefChatMediaKind;
+  media_alt?: string;
+  mentions?: string[];
+  reactions?: RefChatReaction[];
 }
 
-export interface GambleChatEligibility {
+export interface RefChatEligibility {
   canWrite: boolean;
-  reason: GambleChatEligibilityReason;
+  reason: RefChatEligibilityReason;
   minWageredCents: number;
   userWageredCents: number;
   partnerUsername: string;
   promoCode: string;
+  viewerName?: string;
 }
 
-export interface GambleChatSettings {
+export interface RefChatSettings {
   locked: boolean;
   minWageredCents: number;
 }
 
-export interface GambleChatResponse {
-  messages: GambleChatMessage[];
-  pinnedMessage: GambleChatMessage | null;
-  eligibility: GambleChatEligibility;
-  settings: GambleChatSettings;
+export interface RefChatResponse {
+  messages: RefChatMessage[];
+  pinnedMessage: RefChatMessage | null;
+  eligibility: RefChatEligibility;
+  settings: RefChatSettings;
+  mentionables?: RefChatMentionUser[];
+  customStickers?: RefChatCatalogItem[];
 }

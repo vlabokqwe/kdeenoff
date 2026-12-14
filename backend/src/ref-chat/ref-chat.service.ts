@@ -1,0 +1,2092 @@
+/**
+ * Ref Chat.
+ *   GET  /api/chat/ref                 -> latest messages + eligibility + settings + mentionables + customStickers
+ *   POST /api/chat/ref                 -> send message (text, reply, image/GIF/sticker, @mentions)
+ *   GET  /api/chat/ref/gifs            -> built-in + custom + optional KLIPY/GIPHY GIF catalog/search
+ *   POST /api/chat/ref/media           -> upload image or animated GIF
+ *   GET  /api/chat/ref/media/:mediaId  -> serve uploaded media bytes
+ *   POST /api/chat/ref/:id/reactions   -> toggle message reaction
+ *   PATCH /api/chat/ref/:id            -> staff edit / pin message
+ *   DELETE /api/chat/ref/:id           -> staff delete message
+ *   /api/admin/chat/*                  -> admin studio (send as persona, catalog, personas, moderation, settings)
+ */
+import { Injectable } from "@nestjs/common";
+import type { Request } from "express";
+import { AccessService } from "../access/access.service";
+import { cleanRoleBadge } from "../access/roles";
+import { type Actor, AuditService } from "../audit/audit.module";
+import { verifyCsrf, verifySameOrigin } from "../common/csrf";
+import { readBody } from "../common/http/read-body";
+import { searchParams } from "../common/http/request";
+import {
+  type HttpResult,
+  badRequest,
+  forbidden,
+  jsonResponse,
+  methodNotAllowed,
+  notFound,
+} from "../common/http/response";
+import { asBool, asInt, asTrimmed, extractPromoCode } from "../common/validation";
+import { AppConfig } from "../config/app-config";
+import { DatabaseService, type BoundStatement, type Row } from "../database/database.service";
+import { buildLeaderboardAvatarUrl } from "../leaderboards/lb-avatar";
+import { SessionService } from "../session/session.service";
+import {
+  BUILTIN_GIFS,
+  buildReplyPreview,
+  type ChatMediaKind,
+  cleanChatMediaKind,
+  cleanChatMediaUrl,
+  extractMentions,
+  getBuiltinReaction,
+  isBuiltinStickerUrl,
+  matchesChatImageMagic,
+} from "./ref-chat-catalog";
+
+export type EligibilityReason =
+  | "eligible"
+  | "admin"
+  | "manual_allow"
+  | "not_signed_in"
+  | "no_partner_username"
+  | "insufficient_wager"
+  | "chat_locked"
+  | "muted";
+
+export type GifProviderMode = "auto" | "klipy" | "giphy" | "none";
+
+export interface RefChatSettings {
+  promoCode: string;
+  minWageredCents: number;
+  locked: boolean;
+  autoSimEnabled: boolean;
+  autoSimIntervalSec: number;
+  gifProvider: GifProviderMode;
+  gifApiKey: string;
+}
+
+export interface ReplyPayload {
+  id: number;
+  author_name: string;
+  author_avatar: string;
+  author_color: string;
+  preview: string;
+  media_kind: string;
+  deleted: boolean;
+}
+
+export interface ReactionPayload {
+  key: string;
+  label: string;
+  url: string;
+  count: number;
+  reacted: boolean;
+  users: string[];
+}
+
+export interface MentionableUser {
+  name: string;
+  avatar: string;
+  color: string;
+  badge: string;
+}
+
+export interface CatalogItemPayload {
+  id: number;
+  kind: "gif" | "sticker";
+  title: string;
+  tags: string;
+  category: string;
+  url: string;
+  preview_url: string;
+  sort_order: number;
+  created_at: number;
+}
+
+export interface GifSearchItem {
+  id: string;
+  title: string;
+  category: string;
+  tags: string;
+  url: string;
+  previewUrl: string;
+  source: "builtin" | "custom" | "klipy" | "giphy";
+}
+
+const CHAT_SETTING_KEYS = [
+  "promo_code",
+  "ref_chat_min_wagered_cents",
+  "ref_chat_locked",
+  "ref_chat_auto_sim_enabled",
+  "ref_chat_auto_sim_interval_sec",
+  "ref_chat_gif_provider",
+  "ref_chat_gif_api_key",
+] as const;
+
+const SIM_CHAT_LINES = [
+  "Anyone grinding the leaderboard today? Numbers are moving fast.",
+  "Just checked the latest channel blog — hype for tonight's stream!",
+  "Make sure your partner username is saved in Account Settings before the next raffle.",
+  "Good luck on the spins tonight everyone!",
+  "Who is leading the race right now?",
+  "Code KDEENOFF gang checking in — let's hit a max win tonight!",
+  "Waiting for the bonus hunt to start on Kick.",
+  "That last raffle spin was so close!",
+] as const;
+
+const MEDIA_DATA_URL_RE = /^data:(image\/(?:webp|png|jpeg|gif));base64,([A-Za-z0-9+/=]+)$/;
+const MAX_CHAT_MEDIA_BYTES = 1_850_000;
+const MAX_REACTIONS_PER_MSG = 12;
+const GIF_CACHE_TTL_MS = 60_000;
+
+function cleanColor(raw: unknown): string {
+  const s = asTrimmed(raw);
+  return /^#[0-9a-fA-F]{6}$/.test(s) ? s : "";
+}
+
+function cleanBadge(raw: unknown): string {
+  return cleanRoleBadge(raw);
+}
+
+function cleanAvatar(raw: unknown): string {
+  const s = asTrimmed(raw).slice(0, 300);
+  if (!s) return "";
+  if (s.startsWith("/") && !s.startsWith("//")) return s;
+  if (/^https:\/\//i.test(s)) return s;
+  return "";
+}
+
+function cleanMessageContent(raw: unknown): string {
+  return String(raw ?? "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 320);
+}
+
+function normalizeGifProvider(raw: unknown): GifProviderMode {
+  const s = asTrimmed(raw).toLowerCase();
+  if (s === "klipy" || s === "giphy" || s === "none" || s === "auto") return s;
+  return "auto";
+}
+
+const MIN_MSG_TS = 946684800000; // 2000-01-01T00:00:00Z
+const MAX_FUTURE_MS = 366 * 24 * 60 * 60 * 1000; // +1 year
+
+function parseMessageTimestamp(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  let n: number;
+  if (typeof raw === "number") {
+    n = raw;
+  } else {
+    const s = String(raw).trim();
+    if (!s) return null;
+    n = /^\d+$/.test(s) ? Number(s) : Date.parse(s);
+  }
+  if (!Number.isFinite(n)) return null;
+  const ts = Math.trunc(n);
+  if (ts < MIN_MSG_TS || ts > Date.now() + MAX_FUTURE_MS) return null;
+  return ts;
+}
+
+function parsePositiveId(seg: unknown): number | null {
+  if (!/^\d+$/.test(String(seg || ""))) return null;
+  const n = Number(seg);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function resolveAuthorAvatar(avatar: string, authorName: string): string {
+  if (avatar) return avatar;
+  return buildLeaderboardAvatarUrl(authorName || "player", "kdeenoff");
+}
+
+function parseMentionsJson(raw: unknown): string[] {
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => String(item || "").trim().toLowerCase())
+      .filter(Boolean)
+      .slice(0, 10);
+  } catch {
+    return [];
+  }
+}
+
+function mapCatalogRow(row: Row): CatalogItemPayload {
+  const kind = String(row.kind || "").toLowerCase() === "sticker" ? "sticker" : "gif";
+  const url = String(row.url || "");
+  return {
+    id: Number(row.id),
+    kind,
+    title: String(row.title || ""),
+    tags: String(row.tags || ""),
+    category: String(row.category || "Community"),
+    url,
+    preview_url: String(row.preview_url || "") || url,
+    sort_order: Number(row.sort_order) || 0,
+    created_at: Number(row.created_at) || 0,
+  };
+}
+
+function mapReplyFromRow(row: Row): ReplyPayload | null {
+  const replyToId = Number(row.reply_to_id);
+  if (!Number.isFinite(replyToId) || replyToId <= 0) return null;
+  const liveId = Number(row.live_reply_id);
+  if (!Number.isFinite(liveId) || liveId <= 0) {
+    const snapAuthor = String(row.reply_author_name || "").trim();
+    const snapPreview = String(row.reply_preview || "").trim();
+    if (!snapAuthor && !snapPreview) {
+      return {
+        id: replyToId,
+        author_name: "",
+        author_avatar: "",
+        author_color: "",
+        preview: "",
+        media_kind: "",
+        deleted: true,
+      };
+    }
+    return {
+      id: replyToId,
+      author_name: "",
+      author_avatar: "",
+      author_color: "",
+      preview: "",
+      media_kind: "",
+      deleted: true,
+    };
+  }
+  const authorName = String(row.live_reply_author || row.reply_author_name || "Player");
+  const rawAvatar = String(row.live_reply_avatar || row.reply_author_avatar || "");
+  const mediaKind = String(row.live_reply_media_kind || "");
+  const mediaAlt = String(row.live_reply_media_alt || "");
+  const content = String(row.live_reply_content || "");
+  return {
+    id: liveId,
+    author_name: authorName,
+    author_avatar: resolveAuthorAvatar(rawAvatar, authorName),
+    author_color: cleanColor(row.live_reply_color || row.reply_author_color),
+    preview: buildReplyPreview(content, mediaKind, mediaAlt),
+    media_kind: mediaKind,
+    deleted: false,
+  };
+}
+
+function mapMessageRow(row: Row, reactions: ReactionPayload[], includeAdmin: boolean) {
+  const authorName = String(row.author_name || "Player");
+  const rawAvatar = String(row.author_avatar || "");
+  const base = {
+    id: Number(row.id),
+    author_name: authorName,
+    author_avatar: resolveAuthorAvatar(rawAvatar, authorName),
+    author_color: cleanColor(row.author_color),
+    author_badge: String(row.author_badge || ""),
+    content: String(row.content || ""),
+    pinned: Number(row.pinned) ? 1 : 0,
+    created_at: Number(row.created_at) || 0,
+    reply: mapReplyFromRow(row),
+    media_url: String(row.media_url || ""),
+    media_kind: cleanChatMediaKind(row.media_kind),
+    media_alt: String(row.media_alt || ""),
+    mentions: parseMentionsJson(row.mentions_json),
+    reactions,
+  };
+  if (!includeAdmin) return base;
+  return {
+    ...base,
+    person_id: row.person_id ? String(row.person_id) : null,
+    is_simulated: Number(row.is_simulated) ? 1 : 0,
+  };
+}
+
+const MESSAGE_WITH_REPLY_SELECT = `
+  SELECT m.*,
+         r.id AS live_reply_id,
+         r.author_name AS live_reply_author,
+         r.author_avatar AS live_reply_avatar,
+         r.author_color AS live_reply_color,
+         r.content AS live_reply_content,
+         r.media_kind AS live_reply_media_kind,
+         r.media_alt AS live_reply_media_alt
+  FROM ref_chat_messages m
+  LEFT JOIN ref_chat_messages r ON r.id = m.reply_to_id
+`;
+
+@Injectable()
+export class RefChatService {
+  private readonly gifSearchCache = new Map<string, { at: number; items: GifSearchItem[] }>();
+
+  constructor(
+    private readonly config: AppConfig,
+    private readonly db: DatabaseService,
+    private readonly session: SessionService,
+    private readonly access: AccessService,
+    private readonly audit: AuditService,
+  ) {}
+
+  private resolvePersonChatName(person: {
+    name: string;
+    partnerUsername: string;
+    email: string;
+  }): string {
+    return (
+      person.name ||
+      person.partnerUsername ||
+      (person.email ? person.email.split("@")[0] : "") ||
+      "Player"
+    ).slice(0, 48);
+  }
+
+  private getEnvGifProvider(): "" | "klipy" | "giphy" {
+    if (this.config.KLIPY_API_KEY.trim()) return "klipy";
+    if (this.config.GIPHY_API_KEY.trim()) return "giphy";
+    return "";
+  }
+
+  private resolveExternalGifProvider(
+    settings: RefChatSettings,
+  ): { provider: "klipy" | "giphy"; key: string } | null {
+    if (settings.gifProvider === "none") return null;
+    if (settings.gifProvider === "klipy") {
+      const key = settings.gifApiKey || this.config.KLIPY_API_KEY.trim();
+      return key ? { provider: "klipy", key } : null;
+    }
+    if (settings.gifProvider === "giphy") {
+      const key = settings.gifApiKey || this.config.GIPHY_API_KEY.trim();
+      return key ? { provider: "giphy", key } : null;
+    }
+    if (settings.gifApiKey) {
+      if (this.config.GIPHY_API_KEY.trim() && !this.config.KLIPY_API_KEY.trim()) {
+        return { provider: "giphy", key: settings.gifApiKey };
+      }
+      return { provider: "klipy", key: settings.gifApiKey };
+    }
+    if (this.config.KLIPY_API_KEY.trim()) {
+      return { provider: "klipy", key: this.config.KLIPY_API_KEY.trim() };
+    }
+    if (this.config.GIPHY_API_KEY.trim()) {
+      return { provider: "giphy", key: this.config.GIPHY_API_KEY.trim() };
+    }
+    return null;
+  }
+
+  async loadChatSettings(): Promise<RefChatSettings> {
+    const placeholders = CHAT_SETTING_KEYS.map(() => "?").join(", ");
+    const rows = await this.db.all<{ key: string; value: string }>(
+      `SELECT key, value FROM site_settings WHERE key IN (${placeholders})`,
+      ...CHAT_SETTING_KEYS,
+    );
+    const map: Record<string, string> = {};
+    for (const r of rows) {
+      map[r.key] = String(r.value ?? "");
+    }
+    const minRaw = Number(map.ref_chat_min_wagered_cents);
+    const minWageredCents =
+      Number.isFinite(minRaw) && minRaw >= 0 ? Math.min(100_000_000, Math.trunc(minRaw)) : 1;
+    const intervalRaw = Number(map.ref_chat_auto_sim_interval_sec);
+    const autoSimIntervalSec =
+      Number.isFinite(intervalRaw) && intervalRaw >= 15
+        ? Math.min(3600, Math.trunc(intervalRaw))
+        : 90;
+
+    return {
+      promoCode: extractPromoCode(map.promo_code) || "KDEENOFF",
+      minWageredCents,
+      locked: map.ref_chat_locked === "1" || map.ref_chat_locked === "true",
+      autoSimEnabled:
+        map.ref_chat_auto_sim_enabled === "1" ||
+        map.ref_chat_auto_sim_enabled === "true",
+      autoSimIntervalSec,
+      gifProvider: normalizeGifProvider(map.ref_chat_gif_provider),
+      gifApiKey: asTrimmed(map.ref_chat_gif_api_key).slice(0, 200),
+    };
+  }
+
+  async getPartnerWageredCents(partnerUsername: string): Promise<number> {
+    const clean = partnerUsername.trim();
+    if (!clean) return 0;
+    const row = await this.db.first<{ total: number }>(
+      `SELECT COALESCE(SUM(p.wagered_cents), 0) AS total
+       FROM lb_players p
+       JOIN leaderboards l ON l.id = p.board_id
+       WHERE l.is_demo = 0
+         AND LOWER(TRIM(p.username)) = LOWER(TRIM(?))`,
+      clean,
+    );
+    const total = Number(row?.total);
+    return Number.isFinite(total) && total > 0 ? Math.trunc(total) : 0;
+  }
+
+  private async hasActiveRaffleBan(kickUserId: string): Promise<boolean> {
+    if (!kickUserId) return false;
+    const row = await this.db.first<{ is_permanent: number; banned_until: number | null }>(
+      `SELECT is_permanent, banned_until FROM raffle_bans WHERE kick_user_id = ?`,
+      kickUserId,
+    );
+    if (!row) return false;
+    if (Number(row.is_permanent) === 1) return true;
+    return Number(row.banned_until || 0) > Date.now();
+  }
+
+  async resolveEligibility(
+    req: Request,
+    settingsArg?: RefChatSettings,
+  ): Promise<{
+    canWrite: boolean;
+    reason: EligibilityReason;
+    minWageredCents: number;
+    userWageredCents: number;
+    partnerUsername: string;
+    promoCode: string;
+    viewerName: string;
+  }> {
+    const settings = settingsArg ?? (await this.loadChatSettings());
+    const loaded = await this.session.loadPerson(req);
+    const person = loaded.person;
+    const roles = await this.access.resolveAccountRoles(req);
+
+    const signedIn = Boolean(
+      person && (person.emailVerified || (person.kickUserId && person.name)),
+    );
+    if (!signedIn || !person) {
+      return {
+        canWrite: false,
+        reason: "not_signed_in",
+        minWageredCents: settings.minWageredCents,
+        userWageredCents: 0,
+        partnerUsername: "",
+        promoCode: settings.promoCode,
+        viewerName: "",
+      };
+    }
+
+    const viewerName = this.resolvePersonChatName(person);
+    const userWageredCents = await this.getPartnerWageredCents(person.partnerUsername);
+
+    const isChatStaff =
+      roles.isAdmin ||
+      roles.isStreamer ||
+      roles.permissions.includes("chat_moderate") ||
+      roles.permissions.includes("chat_studio");
+
+    if (isChatStaff) {
+      return {
+        canWrite: true,
+        reason: "admin",
+        minWageredCents: settings.minWageredCents,
+        userWageredCents,
+        partnerUsername: person.partnerUsername,
+        promoCode: settings.promoCode,
+        viewerName,
+      };
+    }
+
+    if (settings.locked) {
+      return {
+        canWrite: false,
+        reason: "chat_locked",
+        minWageredCents: settings.minWageredCents,
+        userWageredCents,
+        partnerUsername: person.partnerUsername,
+        promoCode: settings.promoCode,
+        viewerName,
+      };
+    }
+
+    if (person.chatMuted || (await this.hasActiveRaffleBan(person.kickUserId))) {
+      return {
+        canWrite: false,
+        reason: "muted",
+        minWageredCents: settings.minWageredCents,
+        userWageredCents,
+        partnerUsername: person.partnerUsername,
+        promoCode: settings.promoCode,
+        viewerName,
+      };
+    }
+
+    if (person.chatAllowed) {
+      return {
+        canWrite: true,
+        reason: "manual_allow",
+        minWageredCents: settings.minWageredCents,
+        userWageredCents,
+        partnerUsername: person.partnerUsername,
+        promoCode: settings.promoCode,
+        viewerName,
+      };
+    }
+
+    if (!person.partnerUsername.trim()) {
+      return {
+        canWrite: false,
+        reason: "no_partner_username",
+        minWageredCents: settings.minWageredCents,
+        userWageredCents: 0,
+        partnerUsername: "",
+        promoCode: settings.promoCode,
+        viewerName,
+      };
+    }
+
+    if (settings.minWageredCents <= 0 || userWageredCents >= settings.minWageredCents) {
+      return {
+        canWrite: true,
+        reason: "eligible",
+        minWageredCents: settings.minWageredCents,
+        userWageredCents,
+        partnerUsername: person.partnerUsername,
+        promoCode: settings.promoCode,
+        viewerName,
+      };
+    }
+
+    return {
+      canWrite: false,
+      reason: "insufficient_wager",
+      minWageredCents: settings.minWageredCents,
+      userWageredCents,
+      partnerUsername: person.partnerUsername,
+      promoCode: settings.promoCode,
+      viewerName,
+    };
+  }
+
+  private async loadReactionsByMessageIds(
+    ids: readonly number[],
+    viewerPersonId: string | null,
+  ): Promise<Map<number, ReactionPayload[]>> {
+    const result = new Map<number, ReactionPayload[]>();
+    const uniqueIds = Array.from(new Set(ids.filter((n) => Number.isSafeInteger(n) && n > 0)));
+    if (uniqueIds.length === 0) return result;
+
+    const placeholders = uniqueIds.map(() => "?").join(", ");
+    const rows = await this.db.all<{
+      message_id: number;
+      reaction_key: string;
+      actor_key: string;
+      author_name: string;
+    }>(
+      `SELECT message_id, reaction_key, actor_key, author_name
+       FROM ref_chat_reactions
+       WHERE message_id IN (${placeholders})
+       ORDER BY id ASC`,
+      ...uniqueIds,
+    );
+    if (rows.length === 0) return result;
+
+    const needsCustom = rows.some((r) => String(r.reaction_key || "").startsWith("custom:"));
+    const customMap = new Map<number, { title: string; url: string }>();
+    if (needsCustom) {
+      const customRows = await this.db.all<{ id: number; title: string; url: string; preview_url: string }>(
+        `SELECT id, title, url, preview_url FROM ref_chat_catalog WHERE kind = 'sticker'`,
+      );
+      for (const cr of customRows) {
+        customMap.set(Number(cr.id), {
+          title: String(cr.title || "Sticker"),
+          url: String(cr.preview_url || cr.url || ""),
+        });
+      }
+    }
+
+    const viewerActorKey = viewerPersonId ? `p:${viewerPersonId}` : "";
+    const grouped = new Map<number, Map<string, ReactionPayload>>();
+
+    for (const r of rows) {
+      const msgId = Number(r.message_id);
+      const key = String(r.reaction_key || "");
+      let label = "";
+      let url = "";
+      const builtin = getBuiltinReaction(key);
+      if (builtin) {
+        label = builtin.label;
+        url = builtin.url;
+      } else if (key.startsWith("custom:")) {
+        const customId = parsePositiveId(key.slice("custom:".length));
+        const found = customId ? customMap.get(customId) : undefined;
+        if (!found || !found.url) continue;
+        label = found.title;
+        url = found.url;
+      } else {
+        continue;
+      }
+
+      let msgMap = grouped.get(msgId);
+      if (!msgMap) {
+        msgMap = new Map();
+        grouped.set(msgId, msgMap);
+      }
+      let entry = msgMap.get(key);
+      if (!entry) {
+        entry = { key, label, url, count: 0, reacted: false, users: [] };
+        msgMap.set(key, entry);
+      }
+      entry.count += 1;
+      if (viewerActorKey && String(r.actor_key || "") === viewerActorKey) {
+        entry.reacted = true;
+      }
+      const actorName = String(r.author_name || "").trim();
+      if (actorName && entry.users.length < 5 && !entry.users.includes(actorName)) {
+        entry.users.push(actorName);
+      }
+    }
+
+    for (const [msgId, msgMap] of grouped.entries()) {
+      result.set(msgId, Array.from(msgMap.values()));
+    }
+    return result;
+  }
+
+  private async hydrateMessages(
+    rows: readonly Row[],
+    viewerPersonId: string | null,
+    includeAdmin: boolean,
+  ) {
+    const ids = rows.map((r) => Number(r.id)).filter((n) => n > 0);
+    const reactionsMap = await this.loadReactionsByMessageIds(ids, viewerPersonId);
+    return rows.map((row) =>
+      mapMessageRow(row, reactionsMap.get(Number(row.id)) || [], includeAdmin),
+    );
+  }
+
+  private async loadOneHydratedMessage(
+    id: number,
+    viewerPersonId: string | null,
+    includeAdmin: boolean,
+  ) {
+    const row = await this.db.first<Row>(
+      `${MESSAGE_WITH_REPLY_SELECT} WHERE m.id = ?`,
+      id,
+    );
+    if (!row) return null;
+    const list = await this.hydrateMessages([row], viewerPersonId, includeAdmin);
+    return list[0] ?? null;
+  }
+
+  private async buildMentionables(recentRows: readonly Row[]): Promise<MentionableUser[]> {
+    const seen = new Set<string>();
+    const list: MentionableUser[] = [];
+    const push = (raw: { name: string; avatar?: string; color?: string; badge?: string }) => {
+      const name = String(raw.name || "").trim();
+      if (name.length < 2) return;
+      const key = name.toLowerCase();
+      if (seen.has(key) || list.length >= 60) return;
+      seen.add(key);
+      list.push({
+        name: name.slice(0, 48),
+        avatar: resolveAuthorAvatar(String(raw.avatar || ""), name),
+        color: cleanColor(raw.color),
+        badge: cleanBadge(raw.badge),
+      });
+    };
+
+    for (let i = recentRows.length - 1; i >= 0; i--) {
+      const r = recentRows[i];
+      push({
+        name: String(r.author_name || ""),
+        avatar: String(r.author_avatar || ""),
+        color: String(r.author_color || ""),
+        badge: String(r.author_badge || ""),
+      });
+    }
+
+    const [personas, people, lbRows] = await Promise.all([
+      this.db.all<Row>(`SELECT name, avatar_url, color, badge FROM ref_chat_personas ORDER BY id ASC`),
+      this.db.all<{
+        kick_name: string | null;
+        partner_username: string | null;
+        email: string | null;
+        email_verified_at: number | null;
+      }>(
+        `SELECT ka.name AS kick_name, sp.partner_username, sp.email, sp.email_verified_at
+         FROM site_people sp
+         LEFT JOIN kick_accounts ka ON ka.kick_user_id = sp.kick_user_id
+         WHERE sp.email_verified_at IS NOT NULL OR (sp.kick_user_id IS NOT NULL AND TRIM(ka.name) != '')
+         ORDER BY sp.updated_at DESC
+         LIMIT 40`,
+      ),
+      this.db.all<{ username: string }>(
+        `SELECT p.username AS username
+         FROM lb_players p
+         JOIN leaderboards l ON l.id = p.board_id
+         WHERE l.is_demo = 0 AND TRIM(p.username) != ''
+         GROUP BY LOWER(TRIM(p.username))
+         ORDER BY MAX(p.wagered_cents) DESC
+         LIMIT 25`,
+      ),
+    ]);
+
+    for (const p of personas) {
+      push({
+        name: String(p.name || ""),
+        avatar: String(p.avatar_url || ""),
+        color: String(p.color || ""),
+        badge: String(p.badge || ""),
+      });
+    }
+
+    for (const u of people) {
+      const name =
+        String(u.kick_name || "").trim() ||
+        String(u.partner_username || "").trim() ||
+        (u.email_verified_at && u.email ? String(u.email).split("@")[0] : "");
+      if (name) push({ name });
+    }
+
+    for (const l of lbRows) {
+      push({ name: String(l.username || "") });
+    }
+
+    return list;
+  }
+
+  private async collectKnownMentionNames(): Promise<string[]> {
+    const [msgAuthors, personas, lbRows, kickRows] = await Promise.all([
+      this.db.all<{ author_name: string }>(
+        `SELECT DISTINCT author_name FROM ref_chat_messages ORDER BY id DESC LIMIT 120`,
+      ),
+      this.db.all<{ name: string }>(`SELECT name FROM ref_chat_personas`),
+      this.db.all<{ username: string }>(
+        `SELECT DISTINCT p.username FROM lb_players p
+         JOIN leaderboards l ON l.id = p.board_id
+         WHERE l.is_demo = 0 AND TRIM(p.username) != '' LIMIT 80`,
+      ),
+      this.db.all<{ name: string }>(
+        `SELECT DISTINCT name FROM kick_accounts WHERE TRIM(name) != '' LIMIT 80`,
+      ),
+    ]);
+    const names: string[] = [];
+    for (const r of msgAuthors) names.push(String(r.author_name || ""));
+    for (const r of personas) names.push(String(r.name || ""));
+    for (const r of lbRows) names.push(String(r.username || ""));
+    for (const r of kickRows) names.push(String(r.name || ""));
+    return names.filter(Boolean);
+  }
+
+  private async resolveReplyFields(
+    replyToRaw: unknown,
+    mentionReplyFlag: unknown,
+    senderName: string,
+  ): Promise<{
+    replyToId: number | null;
+    replyAuthorName: string;
+    replyAuthorAvatar: string;
+    replyAuthorColor: string;
+    replyPreview: string;
+    extraMention: string | undefined;
+  }> {
+    const empty = {
+      replyToId: null,
+      replyAuthorName: "",
+      replyAuthorAvatar: "",
+      replyAuthorColor: "",
+      replyPreview: "",
+      extraMention: undefined,
+    };
+    const replyToId = parsePositiveId(replyToRaw);
+    if (!replyToId) return empty;
+    const parent = await this.db.first<Row>(
+      `SELECT id, author_name, author_avatar, author_color, content, media_kind, media_alt
+       FROM ref_chat_messages WHERE id = ?`,
+      replyToId,
+    );
+    if (!parent) return empty;
+
+    const replyAuthorName = String(parent.author_name || "Player");
+    const replyAuthorAvatar = resolveAuthorAvatar(
+      String(parent.author_avatar || ""),
+      replyAuthorName,
+    );
+    const replyAuthorColor = cleanColor(parent.author_color);
+    const replyPreview = buildReplyPreview(
+      String(parent.content || ""),
+      String(parent.media_kind || ""),
+      String(parent.media_alt || ""),
+    );
+    const shouldMention =
+      mentionReplyFlag === undefined ? true : asBool(mentionReplyFlag) !== false;
+    const extraMention =
+      shouldMention &&
+      replyAuthorName &&
+      replyAuthorName.toLowerCase() !== senderName.toLowerCase()
+        ? replyAuthorName
+        : undefined;
+
+    return {
+      replyToId: Number(parent.id),
+      replyAuthorName,
+      replyAuthorAvatar,
+      replyAuthorColor,
+      replyPreview,
+      extraMention,
+    };
+  }
+
+  private async isValidStickerUrl(url: string, allowAnySafeUrl: boolean): Promise<boolean> {
+    if (!url) return false;
+    if (isBuiltinStickerUrl(url)) return true;
+    const custom = await this.db.first<{ id: number }>(
+      `SELECT id FROM ref_chat_catalog WHERE kind = 'sticker' AND (url = ? OR preview_url = ?) LIMIT 1`,
+      url,
+      url,
+    );
+    if (custom) return true;
+    return allowAnySafeUrl;
+  }
+
+  private async maybeRunAutoSim(settings: RefChatSettings): Promise<void> {
+    if (!settings.autoSimEnabled) return;
+    const now = Date.now();
+    const latest = await this.db.first<{ created_at: number; author_name: string }>(
+      `SELECT created_at, author_name FROM ref_chat_messages
+       WHERE created_at <= ?
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      now,
+    );
+    if (latest && now - Number(latest.created_at) < settings.autoSimIntervalSec * 1000) {
+      return;
+    }
+
+    const personas = await this.db.all<Row>(`SELECT * FROM ref_chat_personas`);
+    if (personas.length === 0) return;
+    const lastAuthor = String(latest?.author_name || "").toLowerCase();
+    const candidates = personas.filter(
+      (p) => String(p.name || "").toLowerCase() !== lastAuthor,
+    );
+    const pool = candidates.length > 0 ? candidates : personas;
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    const content = SIM_CHAT_LINES[Math.floor(Math.random() * SIM_CHAT_LINES.length)];
+
+    await this.db.run(
+      `INSERT INTO ref_chat_messages (
+         person_id, is_simulated, author_name, author_avatar,
+         author_color, author_badge, content, pinned, created_at
+       ) VALUES (NULL, 1, ?, ?, ?, ?, ?, 0, ?)`,
+      String(picked.name || "Player"),
+      String(picked.avatar_url || ""),
+      cleanColor(picked.color),
+      String(picked.badge || ""),
+      content,
+      now,
+    );
+
+    await this.trimOldMessages();
+  }
+
+  private async cleanupOrphanedChatData(): Promise<void> {
+    try {
+      await this.db.run(
+        `DELETE FROM ref_chat_reactions
+         WHERE message_id NOT IN (SELECT id FROM ref_chat_messages)`,
+      );
+      const graceCutoff = Date.now() - 10 * 60 * 1000;
+      await this.db.run(
+        `DELETE FROM ref_chat_media
+         WHERE created_at < ?
+           AND ('/api/chat/ref/media/' || id) NOT IN (
+             SELECT media_url FROM ref_chat_messages WHERE media_url != ''
+           )
+           AND ('/api/chat/ref/media/' || id) NOT IN (
+             SELECT url FROM ref_chat_catalog WHERE url != ''
+           )`,
+        graceCutoff,
+      );
+    } catch {
+      /* non-fatal cleanup */
+    }
+  }
+
+  private async trimOldMessages(): Promise<void> {
+    const countRow = await this.db.first<{ c: number }>(
+      `SELECT COUNT(*) AS c FROM ref_chat_messages`,
+    );
+    if (Number(countRow?.c || 0) <= 400) return;
+    await this.db.run(
+      `DELETE FROM ref_chat_messages
+       WHERE pinned = 0
+         AND id NOT IN (
+           SELECT id FROM ref_chat_messages ORDER BY created_at DESC, id DESC LIMIT 300
+         )`,
+    );
+    await this.cleanupOrphanedChatData();
+  }
+
+  async handleGetChat(req: Request): Promise<HttpResult> {
+    const settings = await this.loadChatSettings();
+    try {
+      await this.maybeRunAutoSim(settings);
+    } catch {
+      /* never fail chat reads on background sim */
+    }
+
+    const loaded = await this.session.loadPerson(req);
+    const viewerPersonId = loaded.person?.id ?? null;
+
+    const [rowsDesc, pinnedRow, eligibility, customStickerRows] = await Promise.all([
+      this.db.all<Row>(
+        `${MESSAGE_WITH_REPLY_SELECT}
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT 80`,
+      ),
+      this.db.first<Row>(
+        `${MESSAGE_WITH_REPLY_SELECT}
+         WHERE m.pinned = 1
+         ORDER BY m.id DESC
+         LIMIT 1`,
+      ),
+      this.resolveEligibility(req, settings),
+      this.db.all<Row>(
+        `SELECT * FROM ref_chat_catalog
+         WHERE kind = 'sticker'
+         ORDER BY sort_order ASC, id DESC
+         LIMIT 60`,
+      ),
+    ]);
+
+    const rows = rowsDesc.reverse();
+    const hydrateInput = pinnedRow && !rows.some((r) => Number(r.id) === Number(pinnedRow.id))
+      ? [...rows, pinnedRow]
+      : rows;
+    const hydratedAll = await this.hydrateMessages(hydrateInput, viewerPersonId, false);
+    const messages = hydratedAll.slice(0, rows.length);
+    const pinnedMessage = pinnedRow
+      ? hydratedAll.find((m) => m.id === Number(pinnedRow.id)) || null
+      : null;
+
+    const mentionables = await this.buildMentionables(rows);
+
+    return jsonResponse({
+      messages,
+      pinnedMessage,
+      eligibility,
+      settings: {
+        locked: settings.locked,
+        minWageredCents: settings.minWageredCents,
+      },
+      mentionables,
+      customStickers: customStickerRows.map(mapCatalogRow),
+    });
+  }
+
+  async handleGetGifs(req: Request): Promise<HttpResult> {
+    const params = searchParams(req);
+    const q = asTrimmed(params.get("q") || "").slice(0, 80);
+    const category = asTrimmed(params.get("category") || "").slice(0, 32);
+    const qLower = q.toLowerCase();
+    const catLower = category.toLowerCase();
+    const filterByCat = Boolean(catLower && catLower !== "trending" && catLower !== "all");
+
+    const [customRows, settings] = await Promise.all([
+      this.db.all<Row>(
+        `SELECT * FROM ref_chat_catalog
+         WHERE kind = 'gif'
+         ORDER BY sort_order ASC, id DESC
+         LIMIT 80`,
+      ),
+      this.loadChatSettings(),
+    ]);
+
+    const customItems: GifSearchItem[] = customRows.map((r) => {
+      const mapped = mapCatalogRow(r);
+      return {
+        id: `custom-${mapped.id}`,
+        title: mapped.title,
+        category: mapped.category || "Community",
+        tags: mapped.tags,
+        url: mapped.url,
+        previewUrl: mapped.preview_url,
+        source: "custom",
+      };
+    });
+
+    const matchesFilter = (item: GifSearchItem) => {
+      if (filterByCat && item.category.toLowerCase() !== catLower) return false;
+      if (qLower) {
+        const hay = `${item.title} ${item.tags} ${item.category}`.toLowerCase();
+        if (!hay.includes(qLower)) return false;
+      }
+      return true;
+    };
+
+    const filteredCustom = customItems.filter(matchesFilter);
+    const filteredBuiltin: GifSearchItem[] = BUILTIN_GIFS.map((g) => ({ ...g })).filter(matchesFilter);
+
+    const external = this.resolveExternalGifProvider(settings);
+    const shouldQueryExternal = Boolean(external && (qLower || !filterByCat));
+    let externalItems: GifSearchItem[] = [];
+    let source: "local" | "klipy" | "giphy" = "local";
+
+    if (shouldQueryExternal && external) {
+      const cacheKey = `${external.provider}:${qLower || "__trending__"}`;
+      const cached = this.gifSearchCache.get(cacheKey);
+      if (cached && Date.now() - cached.at < GIF_CACHE_TTL_MS) {
+        externalItems = cached.items;
+        source = external.provider;
+      } else {
+        try {
+          externalItems =
+            external.provider === "klipy"
+              ? await this.fetchKlipyGifs(external.key, q)
+              : await this.fetchGiphyGifs(external.key, q);
+          if (externalItems.length > 0) {
+            source = external.provider;
+            if (this.gifSearchCache.size >= 60) {
+              const firstKey = this.gifSearchCache.keys().next().value;
+              if (firstKey) this.gifSearchCache.delete(firstKey);
+            }
+            this.gifSearchCache.set(cacheKey, { at: Date.now(), items: externalItems });
+          }
+        } catch {
+          externalItems = [];
+        }
+      }
+    }
+
+    const items =
+      externalItems.length > 0
+        ? [...filteredCustom, ...externalItems]
+        : [...filteredCustom, ...filteredBuiltin];
+
+    return jsonResponse({
+      items,
+      source,
+      externalEnabled: Boolean(external),
+    });
+  }
+
+  private async fetchKlipyGifs(key: string, q: string): Promise<GifSearchItem[]> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    try {
+      const endpoint = q ? "search" : "featured";
+      const url =
+        `https://api.klipy.com/v2/${endpoint}?key=${encodeURIComponent(key)}` +
+        `&limit=24&media_filter=gif,tinygif` +
+        (q ? `&q=${encodeURIComponent(q)}` : "");
+      const res = await fetch(url, {
+        headers: { accept: "application/json" },
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        results?: Array<{
+          id?: string | number;
+          content_description?: string;
+          title?: string;
+          tags?: string[];
+          media_formats?: {
+            gif?: { url?: string };
+            tinygif?: { url?: string };
+          };
+        }>;
+      };
+      const results = Array.isArray(data.results) ? data.results : [];
+      const items: GifSearchItem[] = [];
+      for (const r of results) {
+        const mainUrl = cleanChatMediaUrl(r.media_formats?.gif?.url);
+        const preview = cleanChatMediaUrl(r.media_formats?.tinygif?.url) || mainUrl;
+        if (!mainUrl) continue;
+        items.push({
+          id: `klipy-${String(r.id || items.length)}`,
+          title: String(r.content_description || r.title || "GIF").slice(0, 60),
+          category: "Trending",
+          tags: Array.isArray(r.tags) ? r.tags.join(" ") : "",
+          url: mainUrl,
+          previewUrl: preview,
+          source: "klipy",
+        });
+      }
+      return items;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async fetchGiphyGifs(key: string, q: string): Promise<GifSearchItem[]> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    try {
+      const endpoint = q ? "search" : "trending";
+      const url =
+        `https://api.giphy.com/v1/gifs/${endpoint}?api_key=${encodeURIComponent(key)}` +
+        `&limit=24&rating=pg-13` +
+        (q ? `&q=${encodeURIComponent(q)}` : "");
+      const res = await fetch(url, {
+        headers: { accept: "application/json" },
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        data?: Array<{
+          id?: string;
+          title?: string;
+          images?: {
+            downsized?: { url?: string };
+            original?: { url?: string };
+            fixed_width?: { url?: string };
+            fixed_width_small?: { url?: string };
+          };
+        }>;
+      };
+      const rows = Array.isArray(data.data) ? data.data : [];
+      const items: GifSearchItem[] = [];
+      for (const r of rows) {
+        const mainUrl = cleanChatMediaUrl(
+          r.images?.downsized?.url || r.images?.original?.url,
+        );
+        const preview =
+          cleanChatMediaUrl(
+            r.images?.fixed_width?.url || r.images?.fixed_width_small?.url,
+          ) || mainUrl;
+        if (!mainUrl) continue;
+        items.push({
+          id: `giphy-${String(r.id || items.length)}`,
+          title: String(r.title || "GIF").slice(0, 60),
+          category: "Trending",
+          tags: "",
+          url: mainUrl,
+          previewUrl: preview,
+          source: "giphy",
+        });
+      }
+      return items;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async storeUploadedMedia(
+    dataUrlRaw: unknown,
+    personId: string | null,
+  ): Promise<
+    | { ok: true; id: number; url: string; mime: string; bytes: number }
+    | { ok: false; res: HttpResult }
+  > {
+    const dataUrl = typeof dataUrlRaw === "string" ? dataUrlRaw.trim() : "";
+    const match = MEDIA_DATA_URL_RE.exec(dataUrl);
+    if (!match) {
+      return { ok: false, res: badRequest("invalid_media") };
+    }
+    const mime = match[1].toLowerCase();
+    const buf = Buffer.from(match[2], "base64");
+    if (buf.length <= 16) {
+      return { ok: false, res: badRequest("invalid_media") };
+    }
+    if (buf.length > MAX_CHAT_MEDIA_BYTES) {
+      return { ok: false, res: badRequest("media_too_large") };
+    }
+    if (!matchesChatImageMagic(mime, buf)) {
+      return { ok: false, res: badRequest("invalid_media") };
+    }
+    const now = Date.now();
+    const res = await this.db.run(
+      `INSERT INTO ref_chat_media (person_id, mime, byte_size, data, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      personId,
+      mime,
+      buf.length,
+      buf,
+      now,
+    );
+    const id = Number(res.lastRowId);
+    return {
+      ok: true,
+      id,
+      url: `/api/chat/ref/media/${id}`,
+      mime,
+      bytes: buf.length,
+    };
+  }
+
+  async handleUploadMedia(req: Request): Promise<HttpResult> {
+    const csrf = verifyCsrf(req);
+    if (!csrf.ok) return forbidden(csrf.error);
+    if (!verifySameOrigin(req)) return forbidden("origin");
+
+    const settings = await this.loadChatSettings();
+    const eligibility = await this.resolveEligibility(req, settings);
+    if (!eligibility.canWrite) {
+      return jsonResponse({ error: eligibility.reason }, 403);
+    }
+
+    const loaded = await this.session.loadPerson(req);
+    const person = loaded.person;
+    if (!person) return jsonResponse({ error: "not_signed_in" }, 403);
+
+    const roles = await this.access.resolveAccountRoles(req);
+    const isChatStaff =
+      roles.isAdmin ||
+      roles.isStreamer ||
+      roles.permissions.includes("chat_moderate") ||
+      roles.permissions.includes("chat_studio");
+
+    if (!isChatStaff) {
+      const recentCountRow = await this.db.first<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM ref_chat_media WHERE person_id = ? AND created_at > ?`,
+        person.id,
+        Date.now() - 60_000,
+      );
+      if (Number(recentCountRow?.c || 0) >= 5) {
+        return jsonResponse({ error: "slow_down" }, 429);
+      }
+    }
+
+    const body = await readBody(req, 3 * 1024 * 1024);
+    if (!body) return badRequest("media_too_large");
+
+    const stored = await this.storeUploadedMedia(body?.dataUrl, person.id);
+    if (!stored.ok) return stored.res;
+
+    return jsonResponse({
+      ok: true,
+      id: stored.id,
+      url: stored.url,
+      mime: stored.mime,
+    });
+  }
+
+  async handleGetMedia(idSeg: string, method: string): Promise<HttpResult> {
+    const id = parsePositiveId(idSeg);
+    if (!id) return notFound("Media not found");
+    const row = await this.db.first<{ mime: string; data: unknown }>(
+      `SELECT mime, data FROM ref_chat_media WHERE id = ?`,
+      id,
+    );
+    const rawData: unknown = row?.data;
+    const bytes =
+      rawData instanceof Uint8Array
+        ? rawData
+        : rawData instanceof ArrayBuffer
+          ? new Uint8Array(rawData)
+          : Array.isArray(rawData)
+            ? new Uint8Array(rawData)
+            : null;
+    if (!row || !bytes || bytes.byteLength === 0) return notFound("Media not found");
+    return {
+      status: 200,
+      headers: [
+        ["content-type", String(row.mime || "image/webp")],
+        ["cache-control", "public, max-age=31536000, immutable"],
+        ["x-content-type-options", "nosniff"],
+        ["content-security-policy", "default-src 'none'; style-src 'unsafe-inline'"],
+      ],
+      body: method === "HEAD" ? null : bytes,
+    };
+  }
+
+  async handlePostMessage(req: Request): Promise<HttpResult> {
+    const csrf = verifyCsrf(req);
+    if (!csrf.ok) return forbidden(csrf.error);
+    if (!verifySameOrigin(req)) return forbidden("origin");
+
+    const body = await readBody(req);
+    const content = cleanMessageContent(body?.content);
+    const hasMediaInput =
+      asTrimmed(body?.media_url) !== "" || asTrimmed(body?.media_kind) !== "";
+    const mediaKind: ChatMediaKind = hasMediaInput
+      ? cleanChatMediaKind(body?.media_kind)
+      : "";
+    const mediaUrl = mediaKind ? cleanChatMediaUrl(body?.media_url) : "";
+    const mediaAlt = asTrimmed(body?.media_alt).slice(0, 80);
+
+    if (hasMediaInput && (!mediaKind || !mediaUrl)) {
+      return badRequest("invalid_media");
+    }
+    if (!content && !mediaUrl) return badRequest("empty");
+
+    const settings = await this.loadChatSettings();
+    const eligibility = await this.resolveEligibility(req, settings);
+    if (!eligibility.canWrite) {
+      return jsonResponse({ error: eligibility.reason }, 403);
+    }
+
+    const loaded = await this.session.loadPerson(req);
+    const person = loaded.person;
+    if (!person) return jsonResponse({ error: "not_signed_in" }, 403);
+
+    const roles = await this.access.resolveAccountRoles(req);
+    const now = Date.now();
+    const isChatStaff =
+      roles.isAdmin ||
+      roles.isStreamer ||
+      roles.permissions.includes("chat_moderate") ||
+      roles.permissions.includes("chat_studio");
+
+    if (mediaKind === "sticker") {
+      const validSticker = await this.isValidStickerUrl(mediaUrl, isChatStaff);
+      if (!validSticker) return badRequest("invalid_media");
+    }
+
+    if (!isChatStaff) {
+      const recent = await this.db.first<{ created_at: number }>(
+        `SELECT created_at FROM ref_chat_messages
+         WHERE person_id = ? AND created_at > ?
+         ORDER BY id DESC LIMIT 1`,
+        person.id,
+        now - 2000,
+      );
+      if (recent) {
+        return jsonResponse({ error: "slow_down" }, 429);
+      }
+    }
+
+    const authorName = this.resolvePersonChatName(person);
+    const authorAvatar =
+      person.kickUserId && person.name
+        ? buildLeaderboardAvatarUrl(person.name)
+        : buildLeaderboardAvatarUrl(authorName);
+    const authorBadge = roles.roleBadge || "";
+    const authorColor = roles.roleColor || "";
+
+    const [replyFields, knownNames] = await Promise.all([
+      this.resolveReplyFields(body?.reply_to_id, body?.mention_reply, authorName),
+      this.collectKnownMentionNames(),
+    ]);
+    const mentions = extractMentions(content, knownNames, replyFields.extraMention);
+
+    const res = await this.db.run(
+      `INSERT INTO ref_chat_messages (
+         person_id, is_simulated, author_name, author_avatar,
+         author_color, author_badge, content, pinned, created_at,
+         reply_to_id, reply_author_name, reply_author_avatar, reply_author_color, reply_preview,
+         media_url, media_kind, media_alt, mentions_json
+       ) VALUES (?, 0, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      person.id,
+      authorName,
+      authorAvatar,
+      authorColor,
+      authorBadge,
+      content,
+      now,
+      replyFields.replyToId,
+      replyFields.replyAuthorName,
+      replyFields.replyAuthorAvatar,
+      replyFields.replyAuthorColor,
+      replyFields.replyPreview,
+      mediaUrl,
+      mediaKind,
+      mediaAlt,
+      JSON.stringify(mentions),
+    );
+    await this.trimOldMessages();
+
+    const message = await this.loadOneHydratedMessage(
+      Number(res.lastRowId),
+      person.id,
+      false,
+    );
+
+    return jsonResponse({
+      ok: true,
+      message,
+    });
+  }
+
+  private async isValidReactionKey(key: string): Promise<boolean> {
+    if (!key || key.length > 48) return false;
+    if (getBuiltinReaction(key)) return true;
+    if (key.startsWith("custom:")) {
+      const customId = parsePositiveId(key.slice("custom:".length));
+      if (!customId) return false;
+      const row = await this.db.first<{ id: number }>(
+        `SELECT id FROM ref_chat_catalog WHERE id = ? AND kind = 'sticker'`,
+        customId,
+      );
+      return Boolean(row);
+    }
+    return false;
+  }
+
+  async handleToggleReaction(req: Request, idSeg: string): Promise<HttpResult> {
+    const csrf = verifyCsrf(req);
+    if (!csrf.ok) return forbidden(csrf.error);
+    if (!verifySameOrigin(req)) return forbidden("origin");
+
+    const id = parsePositiveId(idSeg);
+    if (!id) return notFound("Message not found");
+
+    const settings = await this.loadChatSettings();
+    const eligibility = await this.resolveEligibility(req, settings);
+    if (!eligibility.canWrite) {
+      return jsonResponse({ error: eligibility.reason }, 403);
+    }
+
+    const loaded = await this.session.loadPerson(req);
+    const person = loaded.person;
+    if (!person) return jsonResponse({ error: "not_signed_in" }, 403);
+
+    const body = await readBody(req);
+    const reactionKey = asTrimmed(body?.reaction);
+    if (!(await this.isValidReactionKey(reactionKey))) {
+      return badRequest("invalid_reaction");
+    }
+
+    const msg = await this.db.first<{ id: number }>(
+      `SELECT id FROM ref_chat_messages WHERE id = ?`,
+      id,
+    );
+    if (!msg) return notFound("Message not found");
+
+    const actorKey = `p:${person.id}`;
+    const existing = await this.db.first<{ id: number }>(
+      `SELECT id FROM ref_chat_reactions
+       WHERE message_id = ? AND reaction_key = ? AND actor_key = ?`,
+      id,
+      reactionKey,
+      actorKey,
+    );
+
+    if (existing) {
+      await this.db.run(`DELETE FROM ref_chat_reactions WHERE id = ?`, existing.id);
+    } else {
+      const distinctRows = await this.db.all<{ reaction_key: string }>(
+        `SELECT DISTINCT reaction_key FROM ref_chat_reactions WHERE message_id = ?`,
+        id,
+      );
+      const alreadyHasKey = distinctRows.some((r) => r.reaction_key === reactionKey);
+      if (!alreadyHasKey && distinctRows.length >= MAX_REACTIONS_PER_MSG) {
+        return badRequest("max_reactions");
+      }
+      const authorName = this.resolvePersonChatName(person);
+      await this.db.run(
+        `INSERT OR IGNORE INTO ref_chat_reactions (
+           message_id, reaction_key, actor_key, person_id, author_name, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?)`,
+        id,
+        reactionKey,
+        actorKey,
+        person.id,
+        authorName,
+        Date.now(),
+      );
+    }
+
+    const reactionsMap = await this.loadReactionsByMessageIds([id], person.id);
+    return jsonResponse({
+      ok: true,
+      messageId: id,
+      reactions: reactionsMap.get(id) || [],
+    });
+  }
+
+  private async applyMessagePatch(
+    req: Request,
+    id: number,
+    actor: Actor,
+    returnAdminRow: boolean,
+  ): Promise<HttpResult> {
+    const current = await this.db.first<Row>(
+      `SELECT * FROM ref_chat_messages WHERE id = ?`,
+      id,
+    );
+    if (!current) return notFound("Message not found");
+    const body = await readBody(req);
+    if (!body) return badRequest("Invalid payload");
+
+    const nextPinned =
+      body.pinned !== undefined ? asBool(body.pinned) : Number(current.pinned) === 1;
+    if (nextPinned === null) return badRequest("Invalid pinned flag");
+
+    const hasMedia = Boolean(String(current.media_url || "").trim());
+    const contentProvided = body.content !== undefined;
+    const nextContent = contentProvided
+      ? cleanMessageContent(body.content)
+      : String(current.content || "");
+    if (!nextContent && !hasMedia) {
+      return badRequest("Message content is required");
+    }
+
+    let nextMentionsJson = String(current.mentions_json || "[]");
+    if (contentProvided) {
+      const knownNames = await this.collectKnownMentionNames();
+      const replyName = String(current.reply_author_name || "").trim();
+      const extraMention =
+        replyName && replyName.toLowerCase() !== String(current.author_name || "").toLowerCase()
+          ? replyName
+          : undefined;
+      nextMentionsJson = JSON.stringify(
+        extractMentions(nextContent, knownNames, extraMention),
+      );
+    }
+
+    let nextCreatedAt = Number(current.created_at) || Date.now();
+    const hasCreatedAt = body.created_at !== undefined;
+    if (hasCreatedAt) {
+      const parsedTs = parseMessageTimestamp(body.created_at);
+      if (parsedTs === null) return badRequest("Invalid message timestamp");
+      nextCreatedAt = parsedTs;
+    }
+
+    if (nextPinned) {
+      await this.db.batch([
+        this.db.stmt(`UPDATE ref_chat_messages SET pinned = 0 WHERE pinned = 1`),
+        this.db.stmt(
+          `UPDATE ref_chat_messages
+           SET pinned = 1, content = ?, mentions_json = ?, created_at = ?
+           WHERE id = ?`,
+          nextContent,
+          nextMentionsJson,
+          nextCreatedAt,
+          id,
+        ),
+      ]);
+    } else {
+      await this.db.run(
+        `UPDATE ref_chat_messages
+         SET pinned = 0, content = ?, mentions_json = ?, created_at = ?
+         WHERE id = ?`,
+        nextContent,
+        nextMentionsJson,
+        nextCreatedAt,
+        id,
+      );
+    }
+
+    const loaded = await this.session.loadPerson(req);
+    const updated = await this.loadOneHydratedMessage(
+      id,
+      loaded.person?.id ?? null,
+      returnAdminRow,
+    );
+    await this.audit.audit(actor, "chat.msg_update", String(id), {
+      pinned: nextPinned,
+      ...(hasCreatedAt ? { created_at: nextCreatedAt } : {}),
+    });
+    return jsonResponse({
+      ok: true,
+      message: updated,
+    });
+  }
+
+  async handlePublicModerateUpdate(
+    req: Request,
+    idSeg: string,
+    actor: Actor,
+  ): Promise<HttpResult> {
+    const id = parsePositiveId(idSeg);
+    if (!id) return notFound("Message not found");
+    return this.applyMessagePatch(req, id, actor, false);
+  }
+
+  async handlePublicAdminDelete(idSeg: string, actor: Actor): Promise<HttpResult> {
+    const id = parsePositiveId(idSeg);
+    if (!id) return notFound("Message not found");
+    const row = await this.db.first<Row>(
+      `SELECT id, author_name, content FROM ref_chat_messages WHERE id = ?`,
+      id,
+    );
+    if (!row) return notFound("Message not found");
+    await this.db.run(`DELETE FROM ref_chat_messages WHERE id = ?`, id);
+    await this.cleanupOrphanedChatData();
+    await this.audit.audit(actor, "chat.delete_msg", String(id), {
+      author: String(row.author_name || ""),
+    });
+    return jsonResponse({ ok: true });
+  }
+
+  async handleAdminChat(
+    req: Request,
+    segs: string[],
+    m: string,
+    actor: Actor,
+    perms: { canModerate: boolean; canStudio: boolean } = { canModerate: true, canStudio: true },
+  ): Promise<HttpResult> {
+    if (segs.length === 0 && m === "GET") {
+      if (!perms.canModerate && !perms.canStudio) {
+        return forbidden("Forbidden");
+      }
+      const loaded = await this.session.loadPerson(req);
+      const viewerPersonId = loaded.person?.id ?? null;
+      const [msgRowsDesc, personaRows, lbRows, catalogRows, settings] = await Promise.all([
+        this.db.all<Row>(
+          `${MESSAGE_WITH_REPLY_SELECT}
+           ORDER BY m.created_at DESC, m.id DESC
+           LIMIT 120`,
+        ),
+        perms.canStudio
+          ? this.db.all<Row>(`SELECT * FROM ref_chat_personas ORDER BY id ASC`)
+          : Promise.resolve([] as Row[]),
+        perms.canStudio
+          ? this.db.all<{ username: string; wagered_cents: number }>(
+              `SELECT p.username AS username, MAX(p.wagered_cents) AS wagered_cents
+               FROM lb_players p
+               JOIN leaderboards l ON l.id = p.board_id
+               WHERE l.is_demo = 0 AND TRIM(p.username) != ''
+               GROUP BY LOWER(TRIM(p.username))
+               ORDER BY wagered_cents DESC
+               LIMIT 40`,
+            )
+          : Promise.resolve([] as { username: string; wagered_cents: number }[]),
+        perms.canStudio
+          ? this.db.all<Row>(
+              `SELECT * FROM ref_chat_catalog ORDER BY kind ASC, sort_order ASC, id DESC`,
+            )
+          : Promise.resolve([] as Row[]),
+        this.loadChatSettings(),
+      ]);
+
+      const messages = await this.hydrateMessages(
+        msgRowsDesc.reverse(),
+        viewerPersonId,
+        true,
+      );
+
+      return jsonResponse({
+        messages,
+        personas: personaRows.map(mapPersona),
+        leaderboardPlayers: lbRows.map((r) => ({
+          username: String(r.username || ""),
+          wagered_cents: Number(r.wagered_cents) || 0,
+        })),
+        catalog: catalogRows.map(mapCatalogRow),
+        settings: {
+          promoCode: settings.promoCode,
+          minWageredCents: settings.minWageredCents,
+          locked: settings.locked,
+          autoSimEnabled: settings.autoSimEnabled,
+          autoSimIntervalSec: settings.autoSimIntervalSec,
+          gifProvider: settings.gifProvider,
+          hasGifApiKey: Boolean(settings.gifApiKey),
+          envGifProvider: this.getEnvGifProvider(),
+        },
+      });
+    }
+
+    if (segs.length === 1 && segs[0] === "media" && m === "POST") {
+      if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
+      const body = await readBody(req, 3 * 1024 * 1024);
+      if (!body) return badRequest("media_too_large");
+      const stored = await this.storeUploadedMedia(body?.dataUrl, null);
+      if (!stored.ok) return stored.res;
+      await this.audit.audit(actor, "chat.media_upload", String(stored.id), {
+        mime: stored.mime,
+        bytes: stored.bytes,
+      });
+      return jsonResponse({
+        ok: true,
+        id: stored.id,
+        url: stored.url,
+        mime: stored.mime,
+      });
+    }
+
+    if (segs.length === 1 && segs[0] === "catalog" && m === "POST") {
+      if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
+      const body = await readBody(req);
+      if (!body) return badRequest("Invalid payload");
+      const kindRaw = asTrimmed(body.kind).toLowerCase();
+      if (kindRaw !== "gif" && kindRaw !== "sticker") {
+        return badRequest("Catalog kind must be gif or sticker");
+      }
+      const title = asTrimmed(body.title).slice(0, 60);
+      if (!title) return badRequest("Title is required");
+      const tags = asTrimmed(body.tags).slice(0, 120);
+      const category = asTrimmed(body.category).slice(0, 32) || "Community";
+      const url = cleanChatMediaUrl(body.url);
+      if (!url) return badRequest("Provide a valid uploaded media path or https:// image/GIF URL");
+      const previewUrl = cleanChatMediaUrl(body.preview_url) || url;
+      const sortOrder = asInt(body.sort_order) ?? 0;
+      const now = Date.now();
+
+      const res = await this.db.run(
+        `INSERT INTO ref_chat_catalog (kind, title, tags, category, url, preview_url, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        kindRaw,
+        title,
+        tags,
+        category,
+        url,
+        previewUrl,
+        Math.max(-999, Math.min(999, sortOrder)),
+        now,
+      );
+      const row = await this.db.first<Row>(
+        `SELECT * FROM ref_chat_catalog WHERE id = ?`,
+        Number(res.lastRowId),
+      );
+      await this.audit.audit(actor, "chat.catalog_create", title, { kind: kindRaw, url });
+      return jsonResponse({ ok: true, item: row ? mapCatalogRow(row) : null });
+    }
+
+    if (segs.length === 2 && segs[0] === "catalog" && m === "DELETE") {
+      if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
+      const id = parsePositiveId(segs[1]);
+      if (!id) return notFound("Catalog item not found");
+      const existing = await this.db.first<Row>(
+        `SELECT id, kind, title FROM ref_chat_catalog WHERE id = ?`,
+        id,
+      );
+      if (!existing) return notFound("Catalog item not found");
+      await this.db.batch([
+        this.db.stmt(`DELETE FROM ref_chat_catalog WHERE id = ?`, id),
+        this.db.stmt(`DELETE FROM ref_chat_reactions WHERE reaction_key = ?`, `custom:${id}`),
+      ]);
+      await this.cleanupOrphanedChatData();
+      await this.audit.audit(actor, "chat.catalog_delete", String(id), {
+        title: String(existing.title || ""),
+        kind: String(existing.kind || ""),
+      });
+      return jsonResponse({ ok: true });
+    }
+
+    if (segs.length === 1 && segs[0] === "send" && m === "POST") {
+      if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
+      const body = await readBody(req);
+      if (!body) return badRequest("Invalid payload");
+      const authorName = asTrimmed(body.author_name).slice(0, 48);
+      if (!authorName) return badRequest("Author name is required");
+      const content = cleanMessageContent(body.content);
+
+      const hasMediaInput =
+        asTrimmed(body.media_url) !== "" || asTrimmed(body.media_kind) !== "";
+      const mediaKind: ChatMediaKind = hasMediaInput
+        ? cleanChatMediaKind(body.media_kind)
+        : "";
+      const mediaUrl = mediaKind ? cleanChatMediaUrl(body.media_url) : "";
+      const mediaAlt = asTrimmed(body.media_alt).slice(0, 80);
+
+      if (hasMediaInput && (!mediaKind || !mediaUrl)) {
+        return badRequest("Invalid attachment URL or media kind");
+      }
+      if (!content && !mediaUrl) return badRequest("Message content or media is required");
+
+      const authorAvatar = cleanAvatar(body.author_avatar);
+      const authorColor = cleanColor(body.author_color);
+      const authorBadge = cleanBadge(body.author_badge);
+      const pinned = asBool(body.pinned) === true ? 1 : 0;
+      let createdAt = Date.now();
+      if (body.created_at !== undefined && body.created_at !== null && body.created_at !== "") {
+        const parsedTs = parseMessageTimestamp(body.created_at);
+        if (parsedTs === null) return badRequest("Invalid message timestamp");
+        createdAt = parsedTs;
+      }
+
+      const [replyFields, knownNames] = await Promise.all([
+        this.resolveReplyFields(body.reply_to_id, body.mention_reply, authorName),
+        this.collectKnownMentionNames(),
+      ]);
+      const mentions = extractMentions(content, knownNames, replyFields.extraMention);
+      const mentionsJson = JSON.stringify(mentions);
+
+      let insertedId = 0;
+      if (pinned) {
+        const batchRes = await this.db.batch([
+          this.db.stmt(`UPDATE ref_chat_messages SET pinned = 0 WHERE pinned = 1`),
+          this.db.stmt(
+            `INSERT INTO ref_chat_messages (
+               person_id, is_simulated, author_name, author_avatar,
+               author_color, author_badge, content, pinned, created_at,
+               reply_to_id, reply_author_name, reply_author_avatar, reply_author_color, reply_preview,
+               media_url, media_kind, media_alt, mentions_json
+             ) VALUES (NULL, 1, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            authorName,
+            authorAvatar,
+            authorColor,
+            authorBadge,
+            content,
+            createdAt,
+            replyFields.replyToId,
+            replyFields.replyAuthorName,
+            replyFields.replyAuthorAvatar,
+            replyFields.replyAuthorColor,
+            replyFields.replyPreview,
+            mediaUrl,
+            mediaKind,
+            mediaAlt,
+            mentionsJson,
+          ),
+        ]);
+        insertedId = Number(batchRes[1]?.lastRowId) || 0;
+      } else {
+        const res = await this.db.run(
+          `INSERT INTO ref_chat_messages (
+             person_id, is_simulated, author_name, author_avatar,
+             author_color, author_badge, content, pinned, created_at,
+             reply_to_id, reply_author_name, reply_author_avatar, reply_author_color, reply_preview,
+             media_url, media_kind, media_alt, mentions_json
+           ) VALUES (NULL, 1, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          authorName,
+          authorAvatar,
+          authorColor,
+          authorBadge,
+          content,
+          createdAt,
+          replyFields.replyToId,
+          replyFields.replyAuthorName,
+          replyFields.replyAuthorAvatar,
+          replyFields.replyAuthorColor,
+          replyFields.replyPreview,
+          mediaUrl,
+          mediaKind,
+          mediaAlt,
+          mentionsJson,
+        );
+        insertedId = Number(res.lastRowId) || 0;
+      }
+
+      const loaded = await this.session.loadPerson(req);
+      const message = insertedId
+        ? await this.loadOneHydratedMessage(insertedId, loaded.person?.id ?? null, true)
+        : null;
+      await this.trimOldMessages();
+      await this.audit.audit(actor, "chat.sim_send", "ref_chat", {
+        author: authorName,
+        pinned: Boolean(pinned),
+        media_kind: mediaKind || null,
+        reply_to_id: replyFields.replyToId,
+        created_at: createdAt,
+      });
+      return jsonResponse({ ok: true, message });
+    }
+
+    if (segs.length === 3 && segs[0] === "messages" && segs[2] === "reactions") {
+      if (m !== "POST") return methodNotAllowed(req.method);
+      const id = parsePositiveId(segs[1]);
+      if (!id) return notFound("Message not found");
+      const msg = await this.db.first<{ id: number }>(
+        `SELECT id FROM ref_chat_messages WHERE id = ?`,
+        id,
+      );
+      if (!msg) return notFound("Message not found");
+
+      const body = await readBody(req);
+      if (asBool(body?.clear) === true) {
+        if (!perms.canModerate) return forbidden("Forbidden");
+        await this.db.run(`DELETE FROM ref_chat_reactions WHERE message_id = ?`, id);
+        await this.audit.audit(actor, "chat.reactions_clear", String(id), {});
+        return jsonResponse({ ok: true, messageId: id, reactions: [] });
+      }
+
+      if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
+      const reactionKey = asTrimmed(body?.reaction);
+      if (!(await this.isValidReactionKey(reactionKey))) {
+        return badRequest("Invalid reaction");
+      }
+      const authorName = asTrimmed(body?.author_name).slice(0, 48) || "kdeenoff";
+      const actorKey = `sim:${authorName.toLowerCase()}`;
+      const existing = await this.db.first<{ id: number }>(
+        `SELECT id FROM ref_chat_reactions
+         WHERE message_id = ? AND reaction_key = ? AND actor_key = ?`,
+        id,
+        reactionKey,
+        actorKey,
+      );
+      if (existing) {
+        await this.db.run(`DELETE FROM ref_chat_reactions WHERE id = ?`, existing.id);
+      } else {
+        await this.db.run(
+          `INSERT OR IGNORE INTO ref_chat_reactions (
+             message_id, reaction_key, actor_key, person_id, author_name, created_at
+           ) VALUES (?, ?, ?, NULL, ?, ?)`,
+          id,
+          reactionKey,
+          actorKey,
+          authorName,
+          Date.now(),
+        );
+      }
+      const loaded = await this.session.loadPerson(req);
+      const reactionsMap = await this.loadReactionsByMessageIds(
+        [id],
+        loaded.person?.id ?? null,
+      );
+      return jsonResponse({
+        ok: true,
+        messageId: id,
+        reactions: reactionsMap.get(id) || [],
+      });
+    }
+
+    if (segs.length === 2 && segs[0] === "messages") {
+      if (!perms.canModerate) return forbidden("Forbidden");
+      const id = parsePositiveId(segs[1]);
+      if (!id) return notFound("Message not found");
+
+      if (m === "PATCH") {
+        return this.applyMessagePatch(req, id, actor, true);
+      }
+
+      if (m === "DELETE") {
+        const current = await this.db.first<Row>(
+          `SELECT id, author_name FROM ref_chat_messages WHERE id = ?`,
+          id,
+        );
+        if (!current) return notFound("Message not found");
+        await this.db.run(`DELETE FROM ref_chat_messages WHERE id = ?`, id);
+        await this.cleanupOrphanedChatData();
+        await this.audit.audit(actor, "chat.delete_msg", String(id), {
+          author: String(current.author_name || ""),
+        });
+        return jsonResponse({ ok: true });
+      }
+
+      return methodNotAllowed(req.method);
+    }
+
+    if (segs.length === 1 && segs[0] === "clear" && m === "POST") {
+      if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
+      const body = await readBody(req);
+      const mode = asTrimmed(body?.mode).toLowerCase() === "simulated" ? "simulated" : "all";
+      const res =
+        mode === "simulated"
+          ? await this.db.run(`DELETE FROM ref_chat_messages WHERE is_simulated = 1`)
+          : await this.db.run(`DELETE FROM ref_chat_messages`);
+      await this.cleanupOrphanedChatData();
+      await this.audit.audit(actor, "chat.clear", mode, { deleted: res.changes });
+      return jsonResponse({ ok: true, deleted: res.changes });
+    }
+
+    if (segs.length === 1 && segs[0] === "personas" && m === "POST") {
+      if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
+      const body = await readBody(req);
+      if (!body) return badRequest("Invalid payload");
+      const name = asTrimmed(body.name).slice(0, 48);
+      if (!name) return badRequest("Persona name is required");
+      const avatarUrl = cleanAvatar(body.avatar_url);
+      const color = cleanColor(body.color);
+      const badge = cleanBadge(body.badge);
+      const now = Date.now();
+
+      const res = await this.db.run(
+        `INSERT INTO ref_chat_personas (name, avatar_url, color, badge, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        name,
+        avatarUrl,
+        color,
+        badge,
+        now,
+      );
+      const row = await this.db.first<Row>(
+        `SELECT * FROM ref_chat_personas WHERE id = ?`,
+        Number(res.lastRowId),
+      );
+      await this.audit.audit(actor, "chat.persona_create", name, {});
+      return jsonResponse({ ok: true, persona: row ? mapPersona(row) : null });
+    }
+
+    if (segs.length === 2 && segs[0] === "personas" && m === "DELETE") {
+      if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
+      const id = parsePositiveId(segs[1]);
+      if (!id) return notFound("Persona not found");
+      const current = await this.db.first<Row>(
+        `SELECT id, name FROM ref_chat_personas WHERE id = ?`,
+        id,
+      );
+      if (!current) return notFound("Persona not found");
+      await this.db.run(`DELETE FROM ref_chat_personas WHERE id = ?`, id);
+      await this.audit.audit(actor, "chat.persona_delete", String(id), {
+        name: String(current.name || ""),
+      });
+      return jsonResponse({ ok: true });
+    }
+
+    if (segs.length === 1 && segs[0] === "settings" && (m === "PUT" || m === "POST")) {
+      if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
+      const body = await readBody(req);
+      if (!body) return badRequest("Invalid payload");
+
+      const current = await this.loadChatSettings();
+      let minWageredCents = current.minWageredCents;
+      if (body.minWageredCents !== undefined) {
+        const n = asInt(body.minWageredCents);
+        if (n === null || n < 0 || n > 100_000_000) {
+          return badRequest("Minimum wagered must be between 0 and 100,000,000 cents");
+        }
+        minWageredCents = n;
+      }
+
+      const lockedFlag =
+        body.locked !== undefined ? asBool(body.locked) : current.locked;
+      if (lockedFlag === null) return badRequest("Invalid locked flag");
+
+      const autoSimFlag =
+        body.autoSimEnabled !== undefined
+          ? asBool(body.autoSimEnabled)
+          : current.autoSimEnabled;
+      if (autoSimFlag === null) return badRequest("Invalid autoSimEnabled flag");
+
+      let autoSimIntervalSec = current.autoSimIntervalSec;
+      if (body.autoSimIntervalSec !== undefined) {
+        const sec = asInt(body.autoSimIntervalSec);
+        if (sec === null || sec < 15 || sec > 3600) {
+          return badRequest("Auto chatter interval must be between 15 and 3600 seconds");
+        }
+        autoSimIntervalSec = sec;
+      }
+
+      const gifProvider =
+        body.gifProvider !== undefined
+          ? normalizeGifProvider(body.gifProvider)
+          : current.gifProvider;
+
+      let gifApiKey = current.gifApiKey;
+      if (body.gifApiKey !== undefined) {
+        gifApiKey = asTrimmed(body.gifApiKey).slice(0, 200);
+      }
+
+      const now = Date.now();
+      const pairs: [string, string][] = [
+        ["ref_chat_min_wagered_cents", String(minWageredCents)],
+        ["ref_chat_locked", lockedFlag ? "1" : "0"],
+        ["ref_chat_auto_sim_enabled", autoSimFlag ? "1" : "0"],
+        ["ref_chat_auto_sim_interval_sec", String(autoSimIntervalSec)],
+        ["ref_chat_gif_provider", gifProvider],
+      ];
+      if (body.gifApiKey !== undefined) {
+        pairs.push(["ref_chat_gif_api_key", gifApiKey]);
+      }
+
+      const stmts: BoundStatement[] = pairs.map(([key, value]) =>
+        this.db.stmt(
+          `INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+          key,
+          value,
+          now,
+        ),
+      );
+      await this.db.batch(stmts);
+      this.gifSearchCache.clear();
+      await this.audit.audit(actor, "chat.settings", "ref_chat", {
+        minWageredCents,
+        locked: lockedFlag,
+        autoSimEnabled: autoSimFlag,
+        gifProvider,
+        gifKeyUpdated: body.gifApiKey !== undefined,
+      });
+
+      const updated = await this.loadChatSettings();
+      return jsonResponse({
+        ok: true,
+        settings: {
+          promoCode: updated.promoCode,
+          minWageredCents: updated.minWageredCents,
+          locked: updated.locked,
+          autoSimEnabled: updated.autoSimEnabled,
+          autoSimIntervalSec: updated.autoSimIntervalSec,
+          gifProvider: updated.gifProvider,
+          hasGifApiKey: Boolean(updated.gifApiKey),
+          envGifProvider: this.getEnvGifProvider(),
+        },
+      });
+    }
+
+    return notFound();
+  }
+}
+
+function mapPersona(row: Row) {
+  const name = String(row.name || "");
+  const rawAvatar = String(row.avatar_url || "");
+  return {
+    id: Number(row.id),
+    name,
+    avatar_url: resolveAuthorAvatar(rawAvatar, name),
+    raw_avatar_url: rawAvatar,
+    color: cleanColor(row.color),
+    badge: String(row.badge || ""),
+    created_at: Number(row.created_at) || 0,
+  };
+}

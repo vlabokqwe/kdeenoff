@@ -32,8 +32,8 @@ import { useSession } from "../state/session";
 import { useUi } from "../state/ui";
 
 const DEFAULT_SETTINGS: BlogPageSettings = {
-  title: "Channel",
-  accent: "blog",
+  title: "Blog",
+  accent: "",
   subtitle: "",
   columns: 3,
 };
@@ -269,7 +269,7 @@ function BlogCardWrapper({
   if (action) {
     const runAction = () => {
       if (action.kind === "chat") {
-        setChatMode("gamble");
+        setChatMode("ref");
         setChat(true);
       }
       else if (action.kind === "login") openAuthModal("login");
@@ -402,16 +402,25 @@ export function BlogPage() {
     <section className="blog-section" aria-labelledby={hasHeading ? "blog-title" : undefined}>
       <div className="container">
         {(hasHeading || hasSubtitle || isAdmin) && (
-          <header className="section-head blog-head">
+          <header className="blog-head">
             <div className="blog-head__copy">
               {hasHeading && (
-                <h1 className="title" id="blog-title">
-                  {settings.title}
-                  {settings.title && settings.accent ? " " : ""}
-                  {settings.accent && <span className="accent">{settings.accent}</span>}
+                <h1 className="blog-head__title" id="blog-title">
+                  <img
+                    className="blog-head__icon"
+                    src="/img/icons/nav-chat.webp"
+                    alt=""
+                    width={18}
+                    height={18}
+                  />
+                  <span className="blog-head__text">
+                    {settings.title}
+                    {settings.title && settings.accent ? " " : ""}
+                    {settings.accent && <span className="blog-head__accent">{settings.accent}</span>}
+                  </span>
                 </h1>
               )}
-              {hasSubtitle && <p className="lead">{settings.subtitle}</p>}
+              {hasSubtitle && <p className="blog-head__lead">{settings.subtitle}</p>}
             </div>
             {isAdmin && (
               <div className="blog-head__actions">

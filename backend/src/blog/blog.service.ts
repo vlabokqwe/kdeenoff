@@ -50,6 +50,27 @@ const ACTION_TARGET_RE = /^action:(chat|login|register|menu|copy(?::[A-Za-z0-9_-
 const REF_TARGET_RE = /^ref:(empiredrop|partner|500|stake|kick|telegram)$/i;
 const MEDIA_DATA_URL_RE = /^data:(image\/(?:webp|png|jpeg|gif));base64,([A-Za-z0-9+/=]+)$/;
 const MAX_MEDIA_BYTES = 380 * 1024;
+const MAX_FOOTNOTE_CHARS = 48_000;
+
+function sanitizeStoredFootnote(raw: string): string {
+  const normalized = raw.replace(/\r\n/g, "\n").trim();
+  if (!normalized) return "";
+  return normalized
+    .replace(
+      /<(?:script|style|iframe|object|embed|applet|meta|link|base|form|input|button|textarea|select)\b[^>]*>[\s\S]*?<\/(?:script|style|iframe|object|embed|applet|form|button|textarea|select)>/gi,
+      "",
+    )
+    .replace(
+      /<\/?(?:script|style|iframe|object|embed|applet|meta|link|base|form|input|button|textarea|select)\b[^>]*>/gi,
+      "",
+    )
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(
+      /\b(href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data:text\/html)[^"]*"|'\s*(?:javascript|vbscript|data:text\/html)[^']*')/gi,
+      '$1="#"',
+    )
+    .slice(0, MAX_FOOTNOTE_CHARS);
+}
 
 const DEFAULT_REFERRALS: BlogReferralLinks = {
   promoCode: "KDEENOFF",
@@ -165,8 +186,8 @@ export class BlogService {
       map.set(String(r.key), String(r.value ?? ""));
     }
     return {
-      title: map.has("blog_page_title") ? clip(map.get("blog_page_title"), 80) : "Channel",
-      accent: map.has("blog_page_accent") ? clip(map.get("blog_page_accent"), 80) : "blog",
+      title: map.has("blog_page_title") ? clip(map.get("blog_page_title"), 80) : "Blog",
+      accent: map.has("blog_page_accent") ? clip(map.get("blog_page_accent"), 80) : "",
       subtitle: map.has("blog_page_subtitle") ? clip(map.get("blog_page_subtitle"), 240) : "",
       columns: normalizeColumns(map.get("blog_grid_cols")),
     };
@@ -500,7 +521,7 @@ export class BlogService {
 
     const footnoteRaw =
       body.footnote !== undefined ? String(body.footnote ?? "") : String(current?.footnote ?? "");
-    const footnote = footnoteRaw.replace(/\r\n/g, "\n").trim().slice(0, 4000);
+    const footnote = sanitizeStoredFootnote(footnoteRaw);
 
     const ctaLabel = clip(
       body.cta_label !== undefined ? body.cta_label : current?.cta_label ?? "",

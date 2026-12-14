@@ -20,7 +20,7 @@ import {
 import { BOARD_SLUG_ROUTE_RE, ROUTE_ID_RE } from "../backend/src/common/validation";
 import { AppConfig } from "../backend/src/config/app-config";
 import { DevAccountService } from "../backend/src/dev-account/dev-account.service";
-import { GambleChatService } from "../backend/src/gamble-chat/gamble-chat.service";
+import { RefChatService } from "../backend/src/ref-chat/ref-chat.service";
 import { KickService } from "../backend/src/kick/kick.service";
 import { normalizeKickHandle } from "../backend/src/leaderboards/lb-avatar";
 import { LeaderboardsService } from "../backend/src/leaderboards/leaderboards.service";
@@ -114,7 +114,7 @@ function buildServices(env: WorkerEnv) {
   const account = new AccountService(config, access, db, session);
   const devAccount = new DevAccountService(config, access, db, session);
   const blog = new BlogService(db, audit);
-  const gambleChat = new GambleChatService(db, session, access, audit);
+  const refChat = new RefChatService(config, db, session, access, audit);
   const admin = new AdminService(
     db,
     audit,
@@ -123,7 +123,7 @@ function buildServices(env: WorkerEnv) {
     raffles,
     partnerSync,
     blog,
-    gambleChat,
+    refChat,
   );
 
   return {
@@ -140,7 +140,7 @@ function buildServices(env: WorkerEnv) {
     account,
     devAccount,
     blog,
-    gambleChat,
+    refChat,
     admin,
   };
 }
@@ -434,17 +434,47 @@ export default {
           return toWebResponse(await services.blog.handlePublicMedia(id, method), method);
         }
 
-        // /api/chat/gamble
-        if (cleanApi === "/api/chat/gamble") {
+        // /api/chat/ref
+        if (cleanApi === "/api/chat/ref") {
           if (method === "GET" || method === "HEAD") {
-            return toWebResponse(await services.gambleChat.handleGetChat(req), method);
+            return toWebResponse(await services.refChat.handleGetChat(req), method);
           }
           if (method === "POST") {
-            return toWebResponse(await services.gambleChat.handlePostMessage(req), method);
+            return toWebResponse(await services.refChat.handlePostMessage(req), method);
           }
           return toWebResponse(methodNotAllowed(req.method), method);
         }
-        const chatMsgMatch = /^\/api\/chat\/gamble\/([^/]+)$/.exec(cleanApi);
+        if (cleanApi === "/api/chat/ref/gifs") {
+          if (method !== "GET" && method !== "HEAD") {
+            return toWebResponse(methodNotAllowed(req.method), method);
+          }
+          return toWebResponse(await services.refChat.handleGetGifs(req), method);
+        }
+        if (cleanApi === "/api/chat/ref/media") {
+          if (method !== "POST") {
+            return toWebResponse(methodNotAllowed(req.method), method);
+          }
+          return toWebResponse(await services.refChat.handleUploadMedia(req), method);
+        }
+        const chatMediaMatch = /^\/api\/chat\/ref\/media\/([^/]+)$/.exec(cleanApi);
+        if (chatMediaMatch) {
+          const mediaId = safeDecodeSegment(chatMediaMatch[1]);
+          if (!mediaId) return toWebResponse(notFound(), method);
+          if (method !== "GET" && method !== "HEAD") {
+            return toWebResponse(methodNotAllowed(req.method), method);
+          }
+          return toWebResponse(await services.refChat.handleGetMedia(mediaId, method), method);
+        }
+        const chatReactionMatch = /^\/api\/chat\/ref\/([^/]+)\/reactions$/.exec(cleanApi);
+        if (chatReactionMatch) {
+          const id = safeDecodeSegment(chatReactionMatch[1]);
+          if (!id) return toWebResponse(notFound(), method);
+          if (method !== "POST") {
+            return toWebResponse(methodNotAllowed(req.method), method);
+          }
+          return toWebResponse(await services.refChat.handleToggleReaction(req, id), method);
+        }
+        const chatMsgMatch = /^\/api\/chat\/ref\/([^/]+)$/.exec(cleanApi);
         if (chatMsgMatch) {
           const id = safeDecodeSegment(chatMsgMatch[1]);
           if (!id) return toWebResponse(notFound(), method);
@@ -463,11 +493,11 @@ export default {
           if (!verifySameOrigin(req)) return toWebResponse(forbidden("origin"), method);
           if (method === "PATCH") {
             return toWebResponse(
-              await services.gambleChat.handlePublicModerateUpdate(req, id, gate.actor),
+              await services.refChat.handlePublicModerateUpdate(req, id, gate.actor),
               method,
             );
           }
-          return toWebResponse(await services.gambleChat.handlePublicAdminDelete(id, gate.actor), method);
+          return toWebResponse(await services.refChat.handlePublicAdminDelete(id, gate.actor), method);
         }
 
         return toWebResponse(notFound(), method);

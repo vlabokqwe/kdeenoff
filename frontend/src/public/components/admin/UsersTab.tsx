@@ -187,7 +187,7 @@ export function UsersTab({
       }
       await loadUsers();
       onChanged();
-      notify("Updated Gamble Chat access", "success");
+      notify("Updated Ref Chat access", "success");
     } catch (err) {
       notify(`Chat access update failed: ${errorCode(err)}`, "error");
     } finally {
@@ -615,11 +615,11 @@ export function UsersTab({
                   })()}
                 </div>
 
-                {/* Gamble Chat Access */}
+                {/* Ref Chat Access */}
                 <div className="kadm-subpanel">
                   <div className="kadm-subpanel__head">
                     <strong>
-                      <IconShield size={14} /> Gamble Chat Access
+                      <IconShield size={14} /> Ref Chat Access
                     </strong>
                     {(detail.user.wagered_cents || 0) > 0 && (
                       <span className="kadm-badge kadm-badge--live">
@@ -678,7 +678,7 @@ export function UsersTab({
                           })
                         }
                       />
-                      <span>Mute in Gamble Chat</span>
+                      <span>Mute in Ref Chat</span>
                     </label>
                   </div>
                 </div>
