@@ -25563,7 +25563,7 @@ html:not([data-theme="dark"]) .site--news .title {
   gap: 8px;
 }
 
-.kadm-chat-time-row>.kadm-input {
+.kadm-chat-time-row > .kadm-input {
   flex: 1 1 200px;
   min-width: 180px;
 }
@@ -25600,7 +25600,7 @@ html:not([data-theme="dark"]) .site--news .title {
   gap: 6px;
 }
 
-.kadm-chat-edit__row>input[type="datetime-local"] {
+.kadm-chat-edit__row > input[type="datetime-local"] {
   flex: 1 1 185px;
   min-width: 175px;
 }
