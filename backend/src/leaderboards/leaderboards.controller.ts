@@ -81,7 +81,7 @@ export class LeaderboardsController {
 
     let result = await this.leaderboards.handleGetBoard(slug, { viewerHandles });
     if (result.status === 404) {
-      const gate = await this.access.requireAdmin(req);
+      const gate = await this.access.requirePermission(req, "leaderboards");
       if (gate.ok) {
         result = await this.leaderboards.handleGetBoard(slug, {
           includeHidden: true,

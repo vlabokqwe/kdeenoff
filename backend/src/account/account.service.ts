@@ -358,8 +358,13 @@ export class AccountService {
       partnerUsername: person?.partnerUsername || "",
       raffleBan,
       role: roles.role,
+      roleName: roles.roleName,
+      roleBadge: roles.roleBadge,
+      roleColor: roles.roleColor,
       isAdmin: roles.isAdmin,
       isStreamer: roles.isStreamer,
+      canOpenAdmin: roles.canOpenAdmin,
+      permissions: roles.permissions,
     });
   }
 

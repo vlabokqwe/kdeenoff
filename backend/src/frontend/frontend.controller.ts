@@ -24,6 +24,7 @@ const KNOWN_PUBLIC_SLASHLESS = new Set([
   "/leaderboards",
   "/account",
   "/bonuses",
+  "/news",
 ]);
 
 const KNOWN_PUBLIC_WITH_SLASH = new Set([
@@ -32,6 +33,7 @@ const KNOWN_PUBLIC_WITH_SLASH = new Set([
   "/leaderboards/",
   "/account/",
   "/bonuses/",
+  "/news/",
 ]);
 
 function isKnownSlashlessPublicRoute(pathname: string): boolean {
@@ -138,12 +140,12 @@ export class FrontendController {
 
     // 1. Normalized /api/admin gate & fallback
     if (isAdminPath(raw, "/api/admin") || isAdminPath(pathname, "/api/admin")) {
-      const gate = await this.access.requireAdmin(req);
+      const gate = await this.access.requireStaff(req);
       if (!gate.ok) {
         send(res, jsonResponse({ error: gate.error }, gate.status));
         return;
       }
-      send(res, await this.admin.handleAdmin(req, gate.actor));
+      send(res, await this.admin.handleAdmin(req, gate));
       return;
     }
 

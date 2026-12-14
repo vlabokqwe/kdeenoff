@@ -1,6 +1,29 @@
 /** JSON shapes of the public API (see backend routes). */
 
-export type UserRole = "player" | "streamer" | "admin";
+export type AdminPermission =
+  | "overview"
+  | "leaderboards"
+  | "raffles"
+  | "news"
+  | "chat_moderate"
+  | "chat_studio"
+  | "users"
+  | "settings"
+  | "audit";
+
+export const ALL_ADMIN_PERMISSIONS: readonly AdminPermission[] = [
+  "overview",
+  "leaderboards",
+  "raffles",
+  "news",
+  "chat_moderate",
+  "chat_studio",
+  "users",
+  "settings",
+  "audit",
+];
+
+export type UserRole = "player" | "streamer" | "admin" | (string & {});
 
 export interface RaffleBanInfo {
   permanent: boolean;
@@ -16,8 +39,29 @@ export interface Account {
   partnerUsername?: string;
   raffleBan?: RaffleBanInfo | null;
   role?: UserRole;
+  roleName?: string;
+  roleBadge?: string;
+  roleColor?: string;
   isAdmin?: boolean;
   isStreamer?: boolean;
+  canOpenAdmin?: boolean;
+  permissions?: AdminPermission[];
+}
+
+export function hasAdminPermission(
+  account: Account | null | undefined,
+  perm: AdminPermission,
+): boolean {
+  if (!account) return false;
+  if (account.isAdmin) return true;
+  if (perm === "raffles" && account.isStreamer) return true;
+  return Array.isArray(account.permissions) && account.permissions.includes(perm);
+}
+
+export function canAccessAdminPanel(account: Account | null | undefined): boolean {
+  if (!account) return false;
+  if (account.isAdmin || account.canOpenAdmin) return true;
+  return Array.isArray(account.permissions) && account.permissions.length > 0;
 }
 
 export type BoardTheme = "zeus" | "empiredrop";
@@ -176,4 +220,79 @@ export interface KickMessage {
   id?: string | number | null;
   content?: string;
   sender?: { username?: string; identity?: { color?: string } };
+}
+
+export type NewsCardTheme = "indigo" | "coral" | "sky" | "moss" | "amber" | "dark";
+
+export interface NewsPageSettings {
+  title: string;
+  accent: string;
+  subtitle: string;
+  columns: 1 | 2 | 3;
+}
+
+export interface NewsItem {
+  id: number;
+  title: string;
+  badge: string;
+  card_theme: NewsCardTheme;
+  media_poster: string;
+  media_video: string;
+  footnote: string;
+  cta_label: string;
+  cta_url: string;
+  pinned: number;
+  hidden: number;
+  sort_order: number;
+  published_at: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export type FollowersChatSource = "site" | "discord";
+
+export type FollowersChatEligibilityReason =
+  | "eligible"
+  | "admin"
+  | "manual_allow"
+  | "not_signed_in"
+  | "no_partner_username"
+  | "insufficient_wager"
+  | "chat_locked"
+  | "muted";
+
+export interface FollowersChatMessage {
+  id: number;
+  source: FollowersChatSource;
+  author_name: string;
+  author_avatar: string;
+  author_color: string;
+  author_badge: string;
+  discord_tag: string;
+  content: string;
+  pinned: number;
+  created_at: number;
+}
+
+export interface FollowersChatEligibility {
+  canWrite: boolean;
+  reason: FollowersChatEligibilityReason;
+  minWageredCents: number;
+  userWageredCents: number;
+  partnerUsername: string;
+  promoCode: string;
+}
+
+export interface FollowersChatSettings {
+  discordLabel: string;
+  discordUrl: string;
+  locked: boolean;
+  minWageredCents: number;
+}
+
+export interface FollowersChatResponse {
+  messages: FollowersChatMessage[];
+  pinnedMessage: FollowersChatMessage | null;
+  eligibility: FollowersChatEligibility;
+  settings: FollowersChatSettings;
 }

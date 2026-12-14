@@ -11,11 +11,19 @@ import { site } from "../../shared/site";
 import { useImgReady } from "../hooks/useMediaReady";
 import { useEntranceReady } from "../hooks/useReveal";
 import { getJson, postJson } from "../lib/api";
+import { kickColor, renderKickContent } from "../lib/chatFormat";
 import { accountInitial, displayName, reduceMotion, safeAvatar } from "../lib/format";
-import type { Account, KickMessage, UserRole } from "../lib/types";
+import {
+  canAccessAdminPanel,
+  hasAdminPermission,
+  type Account,
+  type KickMessage,
+  type UserRole,
+} from "../lib/types";
 import { useSession } from "../state/session";
 import { useUi } from "../state/ui";
 import { Drawer } from "./Drawer";
+import { DiscordMark, FollowersChatPanel } from "./FollowersChatPanel";
 import { Footer } from "./Footer";
 import { LoadingScreen } from "./LoadingScreen";
 import { AuthDialog } from "./AuthDialog";
@@ -361,50 +369,15 @@ function HomeGround() {
 /* ───────────── Kick chat column ───────────── */
 
 const CHAT_POLL_MS = 12_000;
-const EMOTE_RE = /\[emote:(\d+):([^\]]+)\]/g;
+const CHAT_MODE_KEY = "kdeenoff-chat-mode";
+type ChatMode = "kick" | "followers";
 
-function kickColor(value: string | undefined): string {
-  if (!value || !/^#[0-9a-fA-F]{6}$/.test(value)) return "";
-  const r = parseInt(value.slice(1, 3), 16);
-  const g = parseInt(value.slice(3, 5), 16);
-  const b = parseInt(value.slice(5, 7), 16);
-  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-  if (lum <= 0.62) return value;
-  const scale = 0.55 / lum;
-  const hex = (n: number) =>
-    Math.max(0, Math.min(255, Math.round(n * scale)))
-      .toString(16)
-      .padStart(2, "0");
-  return `#${hex(r)}${hex(g)}${hex(b)}`;
-}
-
-function renderKickContent(text: string | undefined): ReactNode[] {
-  const source = String(text || "");
-  EMOTE_RE.lastIndex = 0;
-  const parts: ReactNode[] = [];
-  let last = 0;
-  let match: RegExpExecArray | null;
-  let key = 0;
-  while ((match = EMOTE_RE.exec(source))) {
-    if (match.index > last) {
-      parts.push(source.slice(last, match.index));
-    }
-    parts.push(
-      <img
-        key={`emote-${key++}`}
-        className="kick-chat__emote"
-        alt={match[2]}
-        src={`https://files.kick.com/emotes/${match[1]}/fullsize`}
-        width={28}
-        height={28}
-      />,
-    );
-    last = match.index + match[0].length;
+function storedChatMode(): ChatMode {
+  try {
+    return localStorage.getItem(CHAT_MODE_KEY) === "followers" ? "followers" : "kick";
+  } catch {
+    return "kick";
   }
-  if (last < source.length) {
-    parts.push(source.slice(last));
-  }
-  return parts;
 }
 
 const CHAT_SKEL_ROWS = [
@@ -422,10 +395,22 @@ function KickChat({ channel }: { channel: string }) {
   const { account, accountRev } = useSession();
   const chatEntered = useEntranceReady();
   const logRef = useRef<HTMLDivElement | null>(null);
+  const [chatMode, setChatMode] = useState<ChatMode>(storedChatMode);
+  const [followersUnread, setFollowersUnread] = useState(false);
   const [messages, setMessages] = useState<KickMessage[]>([]);
   const [chatAvatars, setChatAvatars] = useState<Record<string, string>>({});
   const [initialLoading, setInitialLoading] = useState<boolean>(Boolean(channel));
   const [statusText, setStatusText] = useState<string>("");
+
+  const switchMode = useCallback((next: ChatMode) => {
+    setChatMode(next);
+    if (next === "followers") setFollowersUnread(false);
+    try {
+      localStorage.setItem(CHAT_MODE_KEY, next);
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   const seenRef = useRef<Set<string | number>>(new Set());
   const msgBatchIdxRef = useRef<Map<string | number, number>>(new Map());
@@ -568,10 +553,10 @@ function KickChat({ channel }: { channel: string }) {
   }, [refresh]);
 
   useEffect(() => {
-    if (!chatOpen) return;
+    if (!chatOpen || chatMode !== "kick") return;
     void refresh();
     const arm = () => {
-      if (document.hidden || !chatOpen) return 0;
+      if (document.hidden || !chatOpen || chatMode !== "kick") return 0;
       return window.setInterval(() => {
         void refresh();
       }, CHAT_POLL_MS);
@@ -586,7 +571,7 @@ function KickChat({ channel }: { channel: string }) {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [chatOpen, refresh]);
+  }, [chatOpen, chatMode, refresh]);
 
   useEffect(() => {
     if (!chatOpen) return;
@@ -621,12 +606,41 @@ function KickChat({ channel }: { channel: string }) {
         aria-hidden={!chatOpen || undefined}
       >
         <header className="kick-chat__bar">
+          <div className="kick-chat__tabs" role="tablist" aria-label="Chat channel">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={chatMode === "kick"}
+              aria-controls="kick-chat-log"
+              className={`kick-chat__tab${chatMode === "kick" ? " is-active" : ""}`}
+              tabIndex={chatOpen ? 0 : -1}
+              onClick={() => switchMode("kick")}
+            >
+              <img src="/img/brand/kick-logo-k.svg" alt="" width={13} height={13} />
+              <span>Kick</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={chatMode === "followers"}
+              aria-controls="followers-chat-panel"
+              className={`kick-chat__tab${chatMode === "followers" ? " is-active" : ""}`}
+              tabIndex={chatOpen ? 0 : -1}
+              onClick={() => switchMode("followers")}
+            >
+              <DiscordMark size={13} />
+              <span>Followers</span>
+              {followersUnread && chatMode !== "followers" && (
+                <span className="kick-chat__dot" aria-label="New messages" />
+              )}
+            </button>
+          </div>
           <button
             type="button"
             className="kick-chat__hide"
             data-kick-chat-toggle
             aria-expanded={chatOpen}
-            aria-controls="kick-chat-log"
+            aria-controls={chatMode === "kick" ? "kick-chat-log" : "followers-chat-panel"}
             aria-label="Hide chat"
             tabIndex={chatOpen ? 0 : -1}
             onClick={() => setChat(!chatOpen)}
@@ -639,7 +653,10 @@ function KickChat({ channel }: { channel: string }) {
           className="kick-chat__log"
           id="kick-chat-log"
           data-kick-chat-log
-          tabIndex={chatOpen ? 0 : -1}
+          role="tabpanel"
+          hidden={chatMode !== "kick"}
+          aria-hidden={chatMode !== "kick" || undefined}
+          tabIndex={chatOpen && chatMode === "kick" ? 0 : -1}
           onScroll={onScroll}
         >
           {messages.length === 0 ? (
@@ -696,6 +713,11 @@ function KickChat({ channel }: { channel: string }) {
             })
           )}
         </div>
+        <FollowersChatPanel
+          active={chatMode === "followers"}
+          chatOpen={chatOpen}
+          onUnreadChange={setFollowersUnread}
+        />
       </aside>
       <button
         type="button"
@@ -721,6 +743,7 @@ const LOCAL_DEMO_NAME = "kdeenoff";
 interface DevPreview extends Account {
   raffles?: number;
   demoEntrants?: number;
+  availableRoles?: { slug: string; name: string }[];
 }
 
 function isLocalDevHost(): boolean {
@@ -749,9 +772,14 @@ function broadcastDevRevision(): void {
 function LocalAdmin() {
   const location = useLocation();
   const { account, applyAccount } = useSession();
-  const { loaderRun, playLoader, raffleModal, openRaffleModal, closeRaffleModal } = useUi();
+  const { dataRev, loaderRun, playLoader, raffleModal, openRaffleModal, closeRaffleModal } = useUi();
   const [raffles, setRaffles] = useState<number | null>(null);
   const [devRole, setDevRole] = useState<UserRole>("admin");
+  const [availableRoles, setAvailableRoles] = useState<{ slug: string; name: string }[]>([
+    { slug: "player", name: "Player" },
+    { slug: "streamer", name: "Streamer" },
+    { slug: "admin", name: "Admin" },
+  ]);
   const [demoEntrants, setDemoEntrants] = useState<number>(0);
   const req = useRef(0);
   const [open, setOpen] = useState<boolean>(() => {
@@ -776,7 +804,7 @@ function LocalAdmin() {
   );
 
   useEffect(() => {
-    if (account?.role === "player" || account?.role === "streamer" || account?.role === "admin") {
+    if (account?.role) {
       setDevRole(account.role);
     }
   }, [account?.role]);
@@ -801,15 +829,23 @@ function LocalAdmin() {
   useEffect(() => {
     const id = ++req.current;
     const ctrl = new AbortController();
-    getJson<{ raffles?: number; role?: UserRole; demoEntrants?: number }>("/api/dev/account", {
+    getJson<{
+      raffles?: number;
+      role?: UserRole;
+      demoEntrants?: number;
+      availableRoles?: { slug: string; name: string }[];
+    }>("/api/dev/account", {
       signal: ctrl.signal,
     })
       .then((data) => {
         if (id !== req.current) return;
         const n = Number(data.raffles);
         setRaffles(Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
-        if (data.role === "player" || data.role === "streamer" || data.role === "admin") {
+        if (data.role) {
           setDevRole(data.role);
+        }
+        if (Array.isArray(data.availableRoles) && data.availableRoles.length > 0) {
+          setAvailableRoles(data.availableRoles);
         }
         const bots = Number(data.demoEntrants);
         setDemoEntrants(Number.isFinite(bots) && bots > 0 ? Math.floor(bots) : 0);
@@ -819,7 +855,7 @@ function LocalAdmin() {
         setRaffles(0);
       });
     return () => ctrl.abort();
-  }, []);
+  }, [dataRev]);
 
   const pushPreview = async (
     nextAccount: boolean,
@@ -848,6 +884,9 @@ function LocalAdmin() {
       }
       if (updated.role) {
         setDevRole(updated.role);
+      }
+      if (Array.isArray(updated.availableRoles) && updated.availableRoles.length > 0) {
+        setAvailableRoles(updated.availableRoles);
       }
       applyAccount(updated);
       if (extra?.raffleStep || extra?.demoEntrantsStep) {
@@ -910,15 +949,15 @@ function LocalAdmin() {
         </label>
         <div className="local-admin__account local-admin__account--rank">
           <span>Role</span>
-          <span className="local-admin__steps" role="radiogroup" aria-label="Local demo role">
-            {(
-              [
-                ["player", "Player"],
-                ["streamer", "Stream"],
-                ["admin", "Admin"],
-              ] as const
-            ).map(([roleKey, label]) => {
+          <span
+            className="local-admin__steps"
+            role="radiogroup"
+            aria-label="Local demo role"
+            style={{ flexWrap: "wrap", justifyContent: "flex-end" }}
+          >
+            {availableRoles.map(({ slug: roleKey, name: roleName }) => {
               const active = (demoEmail || demoKick) && devRole === roleKey;
+              const shortLabel = roleKey === "streamer" ? "Stream" : roleName;
               return (
                 <button
                   key={roleKey}
@@ -936,7 +975,7 @@ function LocalAdmin() {
                     )
                   }
                 >
-                  {label}
+                  {shortLabel}
                 </button>
               );
             })}
@@ -1097,8 +1136,16 @@ export function Layout() {
 
   const isHome = location.pathname === "/";
   const signedAccount = signedIn ? account : null;
-  const canOpenAdmin = Boolean(signedAccount?.isAdmin);
-  const isStreamerOnly = Boolean(signedAccount?.isStreamer && !signedAccount?.isAdmin);
+  const canOpenAdmin = Boolean(signedAccount && canAccessAdminPanel(signedAccount));
+  const showStreamerRaffles = Boolean(
+    signedAccount && !signedAccount.isAdmin && hasAdminPermission(signedAccount, "raffles"),
+  );
+  const adminPanelLabel = signedAccount?.isAdmin
+    ? "Admin panel"
+    : signedAccount?.roleName
+      ? `${signedAccount.roleName} panel`
+      : "Staff panel";
+  const signOutMenuIndex = 1 + (showStreamerRaffles ? 1 : 0) + (canOpenAdmin ? 1 : 0);
   const miniAvatar = signedAccount ? safeAvatar(signedAccount.avatarUrl) : "";
   const showMiniAvatar = Boolean(miniAvatar && !miniAvatarFailed);
   const miniAvatarImg = useImgReady(showMiniAvatar ? miniAvatar : undefined);
@@ -1327,7 +1374,7 @@ export function Layout() {
               >
                 Settings
               </Link>
-              {isStreamerOnly && (
+              {showStreamerRaffles && (
                 <Link
                   className="mini-profile__menu-item mini-profile__menu-item--admin"
                   role="menuitem"
@@ -1345,13 +1392,13 @@ export function Layout() {
                   className="mini-profile__menu-item mini-profile__menu-item--admin"
                   role="menuitem"
                   data-mini-admin
-                  style={{ "--menu-i": 1 } as CSSProperties}
+                  style={{ "--menu-i": showStreamerRaffles ? 2 : 1 } as CSSProperties}
                   onClick={() => {
                     setAccountMenuOpen(false);
                     openAdmin();
                   }}
                 >
-                  Admin panel
+                  {adminPanelLabel}
                 </button>
               )}
               <button
@@ -1360,7 +1407,7 @@ export function Layout() {
                 role="menuitem"
                 data-mini-signout
                 disabled={signingOut}
-                style={{ "--menu-i": canOpenAdmin || isStreamerOnly ? 2 : 1 } as CSSProperties}
+                style={{ "--menu-i": signOutMenuIndex } as CSSProperties}
                 onClick={() => void handleSignOut()}
               >
                 Sign out

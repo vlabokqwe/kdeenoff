@@ -3,11 +3,13 @@ import { AccessService, isAdminPath } from "../backend/src/access/access.service
 import { AccountService } from "../backend/src/account/account.service";
 import { AdminService } from "../backend/src/admin/admin.service";
 import { AuditService } from "../backend/src/audit/audit.module";
+import { verifyCsrf, verifySameOrigin } from "../backend/src/common/csrf";
 import { ensureCsrfToken } from "../backend/src/common/csrf";
 import { FETCH_REQUEST } from "../backend/src/common/http/read-body";
 import { normalizedPath, rawPath, rawSearch } from "../backend/src/common/http/request";
 import {
   type HttpResult,
+  forbidden,
   jsonResponse,
   methodNotAllowed,
   notFound,
@@ -18,8 +20,10 @@ import {
 import { BOARD_SLUG_ROUTE_RE, ROUTE_ID_RE } from "../backend/src/common/validation";
 import { AppConfig } from "../backend/src/config/app-config";
 import { DevAccountService } from "../backend/src/dev-account/dev-account.service";
+import { FollowersChatService } from "../backend/src/followers-chat/followers-chat.service";
 import { KickService } from "../backend/src/kick/kick.service";
 import { LeaderboardsService } from "../backend/src/leaderboards/leaderboards.service";
+import { NewsService } from "../backend/src/news/news.service";
 import { PartnerSyncService } from "../backend/src/partner-sync/partner-sync.service";
 import { RafflesService } from "../backend/src/raffles/raffles.service";
 import { SessionService } from "../backend/src/session/session.service";
@@ -46,6 +50,7 @@ const KNOWN_PUBLIC_SLASHLESS = new Set([
   "/leaderboards",
   "/account",
   "/bonuses",
+  "/news",
 ]);
 
 const KNOWN_PUBLIC_WITH_SLASH = new Set([
@@ -54,6 +59,7 @@ const KNOWN_PUBLIC_WITH_SLASH = new Set([
   "/leaderboards/",
   "/account/",
   "/bonuses/",
+  "/news/",
 ]);
 
 function isKnownSlashlessPublicRoute(pathname: string): boolean {
@@ -98,7 +104,7 @@ function buildServices(env: WorkerEnv) {
   const db = new D1DatabaseService(env.DB);
   const audit = new AuditService(db);
   const session = new SessionService(db);
-  const access = new AccessService(config, session);
+  const access = new AccessService(config, session, db);
   const wagerGrowth = new WagerGrowthService(db, audit);
   const partnerSync = new PartnerSyncService(db, audit);
   const leaderboards = new LeaderboardsService(db);
@@ -106,7 +112,18 @@ function buildServices(env: WorkerEnv) {
   const kick = new KickService(config, access, db, session);
   const account = new AccountService(config, access, db, session);
   const devAccount = new DevAccountService(config, access, db, session);
-  const admin = new AdminService(db, audit, wagerGrowth, raffles, partnerSync);
+  const news = new NewsService(db, audit);
+  const followersChat = new FollowersChatService(db, session, access, audit);
+  const admin = new AdminService(
+    db,
+    audit,
+    access,
+    wagerGrowth,
+    raffles,
+    partnerSync,
+    news,
+    followersChat,
+  );
 
   return {
     config,
@@ -121,6 +138,8 @@ function buildServices(env: WorkerEnv) {
     kick,
     account,
     devAccount,
+    news,
+    followersChat,
     admin,
   };
 }
@@ -247,11 +266,11 @@ export default {
 
       // 1. Admin API gate & routing
       if (isAdminPath(raw, "/api/admin") || isAdminPath(pathname, "/api/admin")) {
-        const gate = await services.access.requireAdmin(req);
+        const gate = await services.access.requireStaff(req);
         if (!gate.ok) {
           return toWebResponse(jsonResponse({ error: gate.error }, gate.status), method);
         }
-        return toWebResponse(await services.admin.handleAdmin(req, gate.actor), method);
+        return toWebResponse(await services.admin.handleAdmin(req, gate), method);
       }
 
       // 2. Public & authenticated API routes
@@ -306,7 +325,7 @@ export default {
           }
           let result = await services.leaderboards.handleGetBoard(slug);
           if (result.status === 404) {
-            const gate = await services.access.requireAdmin(req);
+            const gate = await services.access.requirePermission(req, "leaderboards");
             if (gate.ok) {
               result = await services.leaderboards.handleGetBoard(slug, { includeHidden: true });
             }
@@ -378,6 +397,50 @@ export default {
         // /api/dev/account
         if (cleanApi === "/api/dev/account") {
           return toWebResponse(await services.devAccount.handleDevAccount(req), method);
+        }
+
+        // /api/news
+        if (cleanApi === "/api/news") {
+          if (method !== "GET" && method !== "HEAD") {
+            return toWebResponse(methodNotAllowed(req.method), method);
+          }
+          return toWebResponse(await services.news.handlePublicNews(), method);
+        }
+
+        // /api/chat/followers
+        if (cleanApi === "/api/chat/followers") {
+          if (method === "GET" || method === "HEAD") {
+            return toWebResponse(await services.followersChat.handleGetChat(req), method);
+          }
+          if (method === "POST") {
+            return toWebResponse(await services.followersChat.handlePostMessage(req), method);
+          }
+          return toWebResponse(methodNotAllowed(req.method), method);
+        }
+        const chatMsgMatch = /^\/api\/chat\/followers\/([^/]+)$/.exec(cleanApi);
+        if (chatMsgMatch) {
+          const id = safeDecodeSegment(chatMsgMatch[1]);
+          if (!id) return toWebResponse(notFound(), method);
+          if (method !== "DELETE" && method !== "PATCH") {
+            return toWebResponse(methodNotAllowed(req.method), method);
+          }
+          const gate = await services.access.requireAnyPermission(req, [
+            "chat_moderate",
+            "chat_studio",
+          ]);
+          if (!gate.ok) {
+            return toWebResponse(jsonResponse({ error: gate.error }, gate.status), method);
+          }
+          const csrf = verifyCsrf(req);
+          if (!csrf.ok) return toWebResponse(forbidden(csrf.error), method);
+          if (!verifySameOrigin(req)) return toWebResponse(forbidden("origin"), method);
+          if (method === "PATCH") {
+            return toWebResponse(
+              await services.followersChat.handlePublicModerateUpdate(req, id, gate.actor),
+              method,
+            );
+          }
+          return toWebResponse(await services.followersChat.handlePublicAdminDelete(id, gate.actor), method);
         }
 
         return toWebResponse(notFound(), method);

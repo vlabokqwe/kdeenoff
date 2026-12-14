@@ -3,6 +3,7 @@
  */
 import { Injectable } from "@nestjs/common";
 import type { Request } from "express";
+import { ROLE_SLUG_RE } from "../access/roles";
 import { randomB64url, sha256Hex } from "../common/crypto";
 import {
   type KickProfile,
@@ -14,12 +15,12 @@ import { DatabaseService, type Row } from "../database/database.service";
 
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 
-export type UserRole = "player" | "streamer" | "admin";
+export type UserRole = "player" | "streamer" | "admin" | (string & {});
 
 export function normalizeUserRole(raw: unknown): UserRole {
   const s = String(raw || "").trim().toLowerCase();
-  if (s === "admin") return "admin";
-  if (s === "streamer") return "streamer";
+  if (s === "admin" || s === "streamer" || s === "player") return s;
+  if (ROLE_SLUG_RE.test(s)) return s;
   return "player";
 }
 
@@ -28,6 +29,8 @@ export interface Person {
   email: string;
   emailVerified: boolean;
   partnerUsername: string;
+  chatAllowed: boolean;
+  chatMuted: boolean;
   kickUserId: string;
   name: string;
   avatarUrl: string;
@@ -52,6 +55,8 @@ function personFrom(row: Row | null): Person | null {
     email: verifiedAt ? String(row.email || "") : "",
     emailVerified: Boolean(verifiedAt),
     partnerUsername: String(row.partner_username || "").trim(),
+    chatAllowed: Number(row.chat_allowed) === 1,
+    chatMuted: Number(row.chat_muted) === 1,
     kickUserId: String(row.kick_user_id || ""),
     name: String(row.kick_name || ""),
     avatarUrl: String(row.avatar_url || ""),
@@ -70,6 +75,7 @@ export class SessionService {
     const row = await this.db.first(
       `SELECT s.expires_at, s.id AS session_id,
               p.id AS person_id, p.email, p.email_verified_at, p.kick_user_id, p.role,
+              p.chat_allowed, p.chat_muted,
               COALESCE(NULLIF(TRIM(p.partner_username), ''), NULLIF(TRIM(a.partner_username), ''), '') AS partner_username,
               a.name AS kick_name, a.avatar_url
        FROM site_sessions s
@@ -259,6 +265,8 @@ export class SessionService {
         email: "",
         emailVerified: false,
         partnerUsername: "",
+        chatAllowed: false,
+        chatMuted: false,
         kickUserId: "",
         name: "",
         avatarUrl: "",

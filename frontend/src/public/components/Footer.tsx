@@ -37,6 +37,7 @@ export function Footer() {
           <Link to="/raffles/">Raffles</Link>
           <Link to="/leaderboards/">Leaderboards</Link>
           <Link to="/bonuses/">Bonuses</Link>
+          <Link to="/news/">News</Link>
         </nav>
 
         <nav className="footer__col" aria-label="Community">

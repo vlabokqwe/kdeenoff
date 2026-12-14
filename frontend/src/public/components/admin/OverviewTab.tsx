@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useNow } from "../../hooks/useNow";
 import { adminApi, errorCode } from "../../lib/api";
 import { countdown, money, moneyShort } from "../../lib/boards";
+import { hasAdminPermission } from "../../lib/types";
+import { useSession } from "../../state/session";
 import type { AdminTab } from "../../state/ui";
 import {
   IconActivity,
@@ -42,6 +44,14 @@ export function OverviewTab({
   onChanged,
 }: OverviewTabProps) {
   const now = useNow();
+  const { account } = useSession();
+  const canLeaderboards = hasAdminPermission(account, "leaderboards");
+  const canRaffles = hasAdminPermission(account, "raffles");
+  const canUsers = hasAdminPermission(account, "users");
+  const canSettings = hasAdminPermission(account, "settings");
+  const canAudit = hasAdminPermission(account, "audit");
+  const isFullAdmin = Boolean(account?.isAdmin);
+
   const [metric, setMetric] = useState<SeriesMetric>("all");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [confirmPurge, setConfirmPurge] = useState(false);
@@ -133,7 +143,7 @@ export function OverviewTab({
   return (
     <div className="kadm-overview">
       {/* Demo / Test Data Callout */}
-      {demoTotal > 0 && (
+      {isFullAdmin && demoTotal > 0 && (
         <div
           className="kadm-card"
           style={{
@@ -200,22 +210,28 @@ export function OverviewTab({
           </span>
         </div>
         <div className="kadm-quick-bar__actions">
-          <button type="button" className="kadm-btn kadm-btn--primary kadm-btn--sm" onClick={onQuickCreateBoard}>
-            <IconPlus size={15} />
-            <span>New Leaderboard</span>
-          </button>
-          <button type="button" className="kadm-btn kadm-btn--secondary kadm-btn--sm" onClick={onQuickCreateRaffle}>
-            <IconPlus size={15} />
-            <span>New Raffle</span>
-          </button>
-          <button
-            type="button"
-            className="kadm-btn kadm-btn--ghost kadm-btn--sm"
-            onClick={() => onNavigateTab("settings")}
-          >
-            <IconSliders size={15} />
-            <span>Promo &amp; Links</span>
-          </button>
+          {canLeaderboards && (
+            <button type="button" className="kadm-btn kadm-btn--primary kadm-btn--sm" onClick={onQuickCreateBoard}>
+              <IconPlus size={15} />
+              <span>New Leaderboard</span>
+            </button>
+          )}
+          {canRaffles && (
+            <button type="button" className="kadm-btn kadm-btn--secondary kadm-btn--sm" onClick={onQuickCreateRaffle}>
+              <IconPlus size={15} />
+              <span>New Raffle</span>
+            </button>
+          )}
+          {canSettings && (
+            <button
+              type="button"
+              className="kadm-btn kadm-btn--ghost kadm-btn--sm"
+              onClick={() => onNavigateTab("settings")}
+            >
+              <IconSliders size={15} />
+              <span>Promo &amp; Links</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -224,7 +240,9 @@ export function OverviewTab({
         <button
           type="button"
           className="kadm-card kadm-kpi kadm-kpi--interactive"
-          onClick={() => onNavigateTab("leaderboards", null)}
+          onClick={() => {
+            if (canLeaderboards) onNavigateTab("leaderboards", null);
+          }}
         >
           <div className="kadm-kpi__top">
             <span className="kadm-kpi__label">Active Races</span>
@@ -241,7 +259,9 @@ export function OverviewTab({
         <button
           type="button"
           className="kadm-card kadm-kpi kadm-kpi--interactive"
-          onClick={() => onNavigateTab("leaderboards", null)}
+          onClick={() => {
+            if (canLeaderboards) onNavigateTab("leaderboards", null);
+          }}
         >
           <div className="kadm-kpi__top">
             <span className="kadm-kpi__label">Active Prize Pool</span>
@@ -258,7 +278,9 @@ export function OverviewTab({
         <button
           type="button"
           className="kadm-card kadm-kpi kadm-kpi--interactive"
-          onClick={() => onNavigateTab("leaderboards", null)}
+          onClick={() => {
+            if (canLeaderboards) onNavigateTab("leaderboards", null);
+          }}
         >
           <div className="kadm-kpi__top">
             <span className="kadm-kpi__label">Active Wager Volume</span>
@@ -273,9 +295,9 @@ export function OverviewTab({
         <button
           type="button"
           className="kadm-card kadm-kpi kadm-kpi--interactive"
-          onClick={() =>
-            onNavigateTab("leaderboards", boardBreakdown[0]?.slug ?? null)
-          }
+          onClick={() => {
+            if (canLeaderboards) onNavigateTab("leaderboards", boardBreakdown[0]?.slug ?? null);
+          }}
         >
           <div className="kadm-kpi__top">
             <span className="kadm-kpi__label">Race Players</span>
@@ -292,7 +314,9 @@ export function OverviewTab({
         <button
           type="button"
           className="kadm-card kadm-kpi kadm-kpi--interactive"
-          onClick={() => onNavigateTab("raffles")}
+          onClick={() => {
+            if (canRaffles) onNavigateTab("raffles");
+          }}
         >
           <div className="kadm-kpi__top">
             <span className="kadm-kpi__label">Raffles &amp; Entries</span>
@@ -314,7 +338,9 @@ export function OverviewTab({
         <button
           type="button"
           className="kadm-card kadm-kpi kadm-kpi--interactive"
-          onClick={() => onNavigateTab("users")}
+          onClick={() => {
+            if (canUsers) onNavigateTab("users");
+          }}
         >
           <div className="kadm-kpi__top">
             <span className="kadm-kpi__label">Community Accounts</span>
@@ -446,21 +472,25 @@ export function OverviewTab({
               <h2 className="kadm-panel__title">Race Performance</h2>
               <p className="kadm-panel__sub">Wager volume, prize pools &amp; live timers</p>
             </div>
-            <button
-              type="button"
-              className="kadm-btn kadm-btn--ghost kadm-btn--sm"
-              onClick={() => onNavigateTab("leaderboards", null)}
-            >
-              All races →
-            </button>
+            {canLeaderboards && (
+              <button
+                type="button"
+                className="kadm-btn kadm-btn--ghost kadm-btn--sm"
+                onClick={() => onNavigateTab("leaderboards", null)}
+              >
+                All races →
+              </button>
+            )}
           </div>
 
           {boardBreakdown.length === 0 ? (
             <div className="kadm-empty">
               <p>No leaderboards yet.</p>
-              <button type="button" className="kadm-btn kadm-btn--primary kadm-btn--sm" onClick={onQuickCreateBoard}>
-                Create first leaderboard
-              </button>
+              {canLeaderboards && (
+                <button type="button" className="kadm-btn kadm-btn--primary kadm-btn--sm" onClick={onQuickCreateBoard}>
+                  Create first leaderboard
+                </button>
+              )}
             </div>
           ) : (
             <div className="kadm-race-bars">
@@ -495,13 +525,15 @@ export function OverviewTab({
                         )}
                       </div>
                       <div className="kadm-race-bar__actions">
-                        <button
-                          type="button"
-                          className="kadm-btn kadm-btn--secondary kadm-btn--xs"
-                          onClick={() => onNavigateTab("leaderboards", b.slug)}
-                        >
-                          Manage
-                        </button>
+                        {canLeaderboards && (
+                          <button
+                            type="button"
+                            className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                            onClick={() => onNavigateTab("leaderboards", b.slug)}
+                          >
+                            Manage
+                          </button>
+                        )}
                         {!b.archived && !b.hidden && (
                           <button
                             type="button"
@@ -556,7 +588,9 @@ export function OverviewTab({
                   key={`${p.board_slug}-${p.id}`}
                   type="button"
                   className="kadm-contender"
-                  onClick={() => onNavigateTab("leaderboards", p.board_slug)}
+                  onClick={() => {
+                    if (canLeaderboards) onNavigateTab("leaderboards", p.board_slug);
+                  }}
                 >
                   <span className="kadm-contender__rank">#{p.rank || "—"}</span>
                   {p.avatar_url ? (
@@ -596,13 +630,15 @@ export function OverviewTab({
                 {kpis.auditLast24h} actions in the last 24h ({kpis.auditTotal} total)
               </p>
             </div>
-            <button
-              type="button"
-              className="kadm-btn kadm-btn--ghost kadm-btn--sm"
-              onClick={() => onNavigateTab("audit")}
-            >
-              Full log →
-            </button>
+            {canAudit && (
+              <button
+                type="button"
+                className="kadm-btn kadm-btn--ghost kadm-btn--sm"
+                onClick={() => onNavigateTab("audit")}
+              >
+                Full log →
+              </button>
+            )}
           </div>
 
           {recentAudit.length === 0 ? (

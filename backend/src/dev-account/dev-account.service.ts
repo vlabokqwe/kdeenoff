@@ -20,7 +20,7 @@ import {
   withCookies,
 } from "../common/http/response";
 import { asBool, asInt, asTrimmed } from "../common/validation";
-import { AccessService } from "../access/access.service";
+import { AccessService, type ResolvedAccountRoles } from "../access/access.service";
 import { AppConfig } from "../config/app-config";
 import { DatabaseService, type BoundStatement } from "../database/database.service";
 import { buildLeaderboardAvatarUrl } from "../leaderboards/lb-avatar";
@@ -64,17 +64,25 @@ interface DevRaffleRow {
   title: string;
 }
 
+const DEFAULT_DEV_ROLES: ResolvedAccountRoles = {
+  role: "player",
+  roleName: "Player",
+  roleBadge: "",
+  roleColor: "",
+  isAdmin: false,
+  isStreamer: false,
+  canOpenAdmin: false,
+  permissions: [],
+};
+
 function previewAccount(
   account: boolean,
   kick: boolean,
   raffles = 0,
-  roles: { role: UserRole; isAdmin: boolean; isStreamer: boolean } = {
-    role: "player",
-    isAdmin: false,
-    isStreamer: false,
-  },
+  roles: ResolvedAccountRoles = DEFAULT_DEV_ROLES,
   demoEntrants = 0,
   partnerUsername = "",
+  availableRoles: { slug: string; name: string }[] = [],
 ) {
   const avatarUrl = kick
     ? buildLeaderboardAvatarUrl(DEMO_NAME)
@@ -89,8 +97,14 @@ function previewAccount(
     emailVerified: account,
     partnerUsername,
     role: roles.role,
+    roleName: roles.roleName,
+    roleBadge: roles.roleBadge,
+    roleColor: roles.roleColor,
     isAdmin: roles.isAdmin,
     isStreamer: roles.isStreamer,
+    canOpenAdmin: roles.canOpenAdmin,
+    permissions: roles.permissions,
+    availableRoles,
     raffles,
     demoEntrants,
   };
@@ -369,12 +383,18 @@ export class DevAccountService {
   async handleDevAccount(req: Request): Promise<HttpResult> {
     if (!isLocalDevRequest(req, this.config.isProduction)) return notFound();
     const method = req.method.toUpperCase();
+    const allRoles = await this.access.listAllRoles(false);
+    const availableRoles = allRoles.map((r) => ({ slug: r.slug, name: r.name }));
+    const allowedSlugs = new Set(allRoles.map((r) => r.slug));
+
     if (method === "GET" || method === "HEAD") {
       const { person } = await this.session.loadPerson(req);
-      const role = person ? person.role : await this.currentDemoRole();
+      const rawRole = person ? person.role : await this.currentDemoRole();
+      const role = allowedSlugs.has(rawRole) ? rawRole : "player";
       return jsonResponse({
         raffles: (await this.devRaffles()).length,
         role,
+        availableRoles,
         demoEntrants: await this.countDemoEntrants(),
       });
     }
@@ -399,7 +419,7 @@ export class DevAccountService {
     let requestedRole: UserRole | null = null;
     if (body && body.role !== undefined) {
       const rawRole = asTrimmed(body.role).toLowerCase();
-      if (rawRole !== "player" && rawRole !== "streamer" && rawRole !== "admin") {
+      if (!allowedSlugs.has(rawRole)) {
         return jsonResponse({ error: "role" }, 400);
       }
       requestedRole = rawRole;
@@ -462,8 +482,10 @@ export class DevAccountService {
             false,
             false,
             raffleCount,
-            { role: "player", isAdmin: false, isStreamer: false },
+            DEFAULT_DEV_ROLES,
             demoEntrants,
+            "",
+            availableRoles,
           ),
         ),
         dropped.clear ? [dropped.cookie] : [],
@@ -481,11 +503,7 @@ export class DevAccountService {
       personId,
     );
     const activeRole: UserRole = requestedRole || normalizeUserRole(personRow?.role);
-    const roles = {
-      role: activeRole,
-      isAdmin: activeRole === "admin",
-      isStreamer: activeRole === "streamer" || activeRole === "admin",
-    };
+    const roles = await this.access.resolveRolesForSlug(activeRole);
     return withCookies(
       jsonResponse(
         previewAccount(
@@ -495,6 +513,7 @@ export class DevAccountService {
           roles,
           demoEntrants,
           String(personRow?.partner_username || ""),
+          availableRoles,
         ),
       ),
       adopted.cookie ? [adopted.cookie] : [],

@@ -5,6 +5,7 @@ import { BonusesPage } from "./pages/BonusesPage";
 import { HomePage } from "./pages/HomePage";
 import { LeaderboardBoardPage } from "./pages/LeaderboardBoardPage";
 import { LeaderboardsIndexPage } from "./pages/LeaderboardsIndexPage";
+import { NewsPage } from "./pages/NewsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { RaffleDetailPage } from "./pages/RaffleDetailPage";
 import { RafflesPage } from "./pages/RafflesPage";
@@ -30,6 +31,8 @@ export function App() {
               <Route path="/leaderboards/:slug/" element={<LeaderboardBoardPage />} />
               <Route path="/bonuses" element={<BonusesPage />} />
               <Route path="/bonuses/" element={<BonusesPage />} />
+              <Route path="/news" element={<NewsPage />} />
+              <Route path="/news/" element={<NewsPage />} />
               <Route path="/account" element={<AccountPage />} />
               <Route path="/account/" element={<AccountPage />} />
               <Route path="*" element={<NotFoundPage />} />

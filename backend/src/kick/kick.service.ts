@@ -31,7 +31,7 @@ import {
   readPackedOauth,
 } from "../common/kick";
 import { AppConfig } from "../config/app-config";
-import { AccessService } from "../access/access.service";
+import { AccessService, type ResolvedAccountRoles } from "../access/access.service";
 import { DatabaseService } from "../database/database.service";
 import {
   buildLeaderboardAvatarUrl,
@@ -66,13 +66,20 @@ function siteAvatarForPerson(person: Person): string {
   return "";
 }
 
+const DEFAULT_ROLES: ResolvedAccountRoles = {
+  role: "player",
+  roleName: "Player",
+  roleBadge: "",
+  roleColor: "",
+  isAdmin: false,
+  isStreamer: false,
+  canOpenAdmin: false,
+  permissions: [],
+};
+
 function accountPayload(
   person: Person | null,
-  roles: { role: UserRole; isAdmin: boolean; isStreamer: boolean } = {
-    role: "player",
-    isAdmin: false,
-    isStreamer: false,
-  },
+  roles: ResolvedAccountRoles = DEFAULT_ROLES,
   raffleBan: { permanent: boolean; bannedUntil: number | null } | null = null,
 ) {
   if (!person) {
@@ -85,8 +92,13 @@ function accountPayload(
       partnerUsername: "",
       raffleBan: null,
       role: "player" as UserRole,
+      roleName: "Player",
+      roleBadge: "",
+      roleColor: "",
       isAdmin: false,
       isStreamer: false,
+      canOpenAdmin: false,
+      permissions: [],
     };
   }
   const linked = Boolean(person.kickUserId && person.name);
@@ -99,8 +111,13 @@ function accountPayload(
     partnerUsername: person.partnerUsername || "",
     raffleBan,
     role: roles.role,
+    roleName: roles.roleName,
+    roleBadge: roles.roleBadge,
+    roleColor: roles.roleColor,
     isAdmin: roles.isAdmin,
     isStreamer: roles.isStreamer,
+    canOpenAdmin: roles.canOpenAdmin,
+    permissions: roles.permissions,
   };
 }
 

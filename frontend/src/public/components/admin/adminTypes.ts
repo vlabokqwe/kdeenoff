@@ -1,4 +1,26 @@
 /** Types and formatting helpers for the interactive Admin Dashboard overlay. */
+import type { AdminPermission } from "../../lib/types";
+
+export interface PermissionCatalogItem {
+  key: AdminPermission;
+  label: string;
+  description: string;
+}
+
+export interface AdminRoleDefinition {
+  slug: string;
+  name: string;
+  description: string;
+  badge: string;
+  color: string;
+  permissions: AdminPermission[];
+  isSystem: boolean;
+  isLocked: boolean;
+  sortOrder: number;
+  userCount?: number;
+  createdAt?: number;
+  updatedAt?: number;
+}
 
 export interface AdminBoard {
   id: number;
@@ -137,7 +159,11 @@ export interface AdminUser {
   email_verified_at: number | null;
   kick_user_id: string;
   kick_name: string;
-  role?: "player" | "streamer" | "admin";
+  partner_username?: string;
+  wagered_cents?: number;
+  chat_allowed?: boolean;
+  chat_muted?: boolean;
+  role?: string;
   avatar_url: string;
   active_sessions: number;
   raffle_entries_count: number;
@@ -172,13 +198,81 @@ export interface AdminUserDetail {
     email_verified_at: number | null;
     kick_user_id: string;
     kick_name: string;
-    role?: "player" | "streamer" | "admin";
+    partner_username?: string;
+    wagered_cents?: number;
+    chat_allowed?: boolean;
+    chat_muted?: boolean;
+    role?: string;
     avatar_url: string;
     created_at: number;
     updated_at: number;
   };
   entries: AdminUserRaffleEntry[];
   sessions: AdminUserSession[];
+}
+
+export type NewsCardTheme = "indigo" | "coral" | "sky" | "moss" | "amber" | "dark";
+
+export interface NewsPageSettings {
+  title: string;
+  accent: string;
+  subtitle: string;
+  columns: 1 | 2 | 3;
+}
+
+export interface AdminNewsItem {
+  id: number;
+  title: string;
+  badge: string;
+  card_theme: NewsCardTheme;
+  media_poster: string;
+  media_video: string;
+  footnote: string;
+  cta_label: string;
+  cta_url: string;
+  pinned: number;
+  hidden: number;
+  sort_order: number;
+  published_at: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface AdminChatMessage {
+  id: number;
+  source: "site" | "discord";
+  person_id: string | null;
+  is_simulated: number;
+  author_name: string;
+  author_avatar: string;
+  author_color: string;
+  author_badge: string;
+  discord_tag: string;
+  content: string;
+  pinned: number;
+  created_at: number;
+}
+
+export interface AdminChatPersona {
+  id: number;
+  source: "site" | "discord";
+  name: string;
+  avatar_url: string;
+  raw_avatar_url?: string;
+  color: string;
+  badge: string;
+  discord_tag: string;
+  created_at: number;
+}
+
+export interface AdminChatSettings {
+  promoCode: string;
+  minWageredCents: number;
+  discordLabel: string;
+  discordUrl: string;
+  locked: boolean;
+  autoSimEnabled: boolean;
+  autoSimIntervalSec: number;
 }
 
 export interface AdminAuditEntry {

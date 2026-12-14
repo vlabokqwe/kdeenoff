@@ -13,21 +13,21 @@ export class AdminController {
 
   @All()
   async root(@Req() req: Request, @Res() res: Response): Promise<void> {
-    const gate = await this.access.requireAdmin(req);
+    const gate = await this.access.requireStaff(req);
     if (!gate.ok) {
       send(res, jsonResponse({ error: gate.error }, gate.status));
       return;
     }
-    send(res, await this.admin.handleAdmin(req, gate.actor));
+    send(res, await this.admin.handleAdmin(req, gate));
   }
 
   @All("*path")
   async sub(@Req() req: Request, @Res() res: Response): Promise<void> {
-    const gate = await this.access.requireAdmin(req);
+    const gate = await this.access.requireStaff(req);
     if (!gate.ok) {
       send(res, jsonResponse({ error: gate.error }, gate.status));
       return;
     }
-    send(res, await this.admin.handleAdmin(req, gate.actor));
+    send(res, await this.admin.handleAdmin(req, gate));
   }
 }

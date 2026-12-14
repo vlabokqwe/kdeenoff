@@ -19,12 +19,79 @@ import type { Actor } from "../audit/audit.module";
 import { cookieHeader, readCookie } from "../common/cookies";
 import { b64urlToBytes } from "../common/crypto";
 import { isLocalDevRequest } from "../common/http/request";
-import { SessionService, type UserRole } from "../session/session.service";
+import { DatabaseService } from "../database/database.service";
+import { type Person, SessionService, type UserRole } from "../session/session.service";
+import {
+  ALL_ADMIN_PERMISSIONS,
+  type AdminPermission,
+  type RoleRecord,
+  cleanRoleBadge,
+  cleanRoleColor,
+  parsePermissionsList,
+} from "./roles";
 
 const JWKS_TTL_MS = 10 * 60 * 1000;
 const CLOCK_SKEW_S = 60;
 
 export type AdminGate = { ok: true; actor: Actor } | { ok: false; status: number; error: string };
+
+export type StaffGate =
+  | {
+      ok: true;
+      actor: Actor;
+      role: string;
+      isAdmin: boolean;
+      permissions: AdminPermission[];
+    }
+  | { ok: false; status: number; error: string };
+
+export interface ResolvedAccountRoles {
+  role: UserRole;
+  roleName: string;
+  roleBadge: string;
+  roleColor: string;
+  isAdmin: boolean;
+  isStreamer: boolean;
+  canOpenAdmin: boolean;
+  permissions: AdminPermission[];
+}
+
+const BUILTIN_PLAYER_ROLE: RoleRecord = {
+  slug: "player",
+  name: "Player",
+  description: "Standard community member without administrative panel privileges.",
+  badge: "",
+  color: "",
+  permissions: [],
+  isSystem: true,
+  isLocked: true,
+  sortOrder: 0,
+};
+
+const BUILTIN_STREAMER_FALLBACK: RoleRecord = {
+  slug: "streamer",
+  name: "Streamer",
+  description:
+    "Create, edit, spin, eliminate, and reroll raffles via the Raffle Overlay without full Admin access.",
+  badge: "STREAMER",
+  color: "#53FC18",
+  permissions: ["raffles"],
+  isSystem: true,
+  isLocked: false,
+  sortOrder: 10,
+};
+
+const BUILTIN_ADMIN_ROLE: RoleRecord = {
+  slug: "admin",
+  name: "Admin",
+  description: "Full administrative access across all studios, settings, users, and custom roles.",
+  badge: "HOST",
+  color: "#F59E0B",
+  permissions: [...ALL_ADMIN_PERMISSIONS],
+  isSystem: true,
+  isLocked: true,
+  sortOrder: 999,
+};
 
 function parseCsvLower(raw: string | undefined): Set<string> {
   const out = new Set<string>();
@@ -68,6 +135,7 @@ export class AccessService {
   constructor(
     private readonly config: AppConfig,
     private readonly session: SessionService,
+    private readonly db: DatabaseService,
   ) {
     this.adminEmails = parseCsvLower(this.config.ADMIN_EMAILS);
     this.adminKickUsers = parseCsvLower(this.config.ADMIN_KICK_USERS);
@@ -123,29 +191,192 @@ export class AccessService {
     return null;
   }
 
-  private async checkSessionStreamer(req: Request): Promise<Actor | null> {
-    const adminActor = await this.checkSessionAllowlist(req);
-    if (adminActor) return adminActor;
-
-    const { person } = await this.session.loadPerson(req);
-    if (!person) return null;
-    const verifiedIdentity = Boolean(person.emailVerified || person.kickUserId);
-    if (verifiedIdentity && person.role === "streamer") {
-      return { sub: 1, email: this.actorEmailForPerson(person) };
-    }
+  private matchesEnvStreamer(person: Person): boolean {
     if (this.streamerEmails.size > 0 && person.emailVerified && person.email) {
       if (this.streamerEmails.has(person.email.toLowerCase())) {
-        return { sub: 1, email: person.email.slice(0, 200) };
+        return true;
       }
     }
     if (this.streamerKickUsers.size > 0 && person.kickUserId) {
       const kickId = person.kickUserId.toLowerCase();
       const kickName = (person.name || "").toLowerCase();
-      if (this.streamerKickUsers.has(kickId) || (kickName && this.streamerKickUsers.has(kickName))) {
-        return { sub: 1, email: person.email || `kick:${person.name || person.kickUserId}` };
+      if (
+        this.streamerKickUsers.has(kickId) ||
+        (kickName && this.streamerKickUsers.has(kickName))
+      ) {
+        return true;
       }
     }
-    return null;
+    return false;
+  }
+
+  private mapDbRoleRow(row: {
+    slug: string;
+    name: string;
+    description: string;
+    badge: string;
+    color: string;
+    permissions_json: string;
+    is_system: number;
+    sort_order: number;
+    created_at?: number;
+    updated_at?: number;
+  }): RoleRecord {
+    const slug = String(row.slug || "").trim().toLowerCase();
+    return {
+      slug,
+      name: String(row.name || slug),
+      description: String(row.description || ""),
+      badge: cleanRoleBadge(row.badge),
+      color: cleanRoleColor(row.color),
+      permissions: parsePermissionsList(row.permissions_json),
+      isSystem: Number(row.is_system) === 1 || slug === "streamer",
+      isLocked: slug === "player" || slug === "admin",
+      sortOrder: Number(row.sort_order) || 0,
+      createdAt: row.created_at != null ? Number(row.created_at) : undefined,
+      updatedAt: row.updated_at != null ? Number(row.updated_at) : undefined,
+    };
+  }
+
+  async listAllRoles(includeCounts = false): Promise<RoleRecord[]> {
+    const rows = await this.db.all<{
+      slug: string;
+      name: string;
+      description: string;
+      badge: string;
+      color: string;
+      permissions_json: string;
+      is_system: number;
+      sort_order: number;
+      created_at: number;
+      updated_at: number;
+    }>(
+      `SELECT slug, name, description, badge, color, permissions_json, is_system, sort_order, created_at, updated_at
+       FROM site_roles
+       ORDER BY is_system DESC, sort_order ASC, created_at ASC, name ASC`,
+    );
+
+    const middle: RoleRecord[] = [];
+    const seen = new Set<string>(["player", "admin"]);
+    let hasStreamer = false;
+    for (const r of rows) {
+      const mapped = this.mapDbRoleRow(r);
+      if (!mapped.slug || seen.has(mapped.slug)) continue;
+      seen.add(mapped.slug);
+      if (mapped.slug === "streamer") hasStreamer = true;
+      middle.push(mapped);
+    }
+    if (!hasStreamer) {
+      middle.unshift({ ...BUILTIN_STREAMER_FALLBACK });
+    }
+
+    const all: RoleRecord[] = [{ ...BUILTIN_PLAYER_ROLE }, ...middle, { ...BUILTIN_ADMIN_ROLE }];
+
+    if (includeCounts) {
+      const countRows = await this.db.all<{ role: string | null; c: number }>(
+        `SELECT LOWER(TRIM(COALESCE(role, 'player'))) AS role, COUNT(*) AS c
+         FROM site_people
+         GROUP BY LOWER(TRIM(COALESCE(role, 'player')))`,
+      );
+      const counts = new Map<string, number>();
+      let unknownPlayerCount = 0;
+      const validSlugs = new Set(all.map((r) => r.slug));
+      for (const cr of countRows) {
+        const slug = String(cr.role || "player").trim().toLowerCase() || "player";
+        const n = Number(cr.c) || 0;
+        if (validSlugs.has(slug)) {
+          counts.set(slug, (counts.get(slug) || 0) + n);
+        } else {
+          unknownPlayerCount += n;
+        }
+      }
+      if (unknownPlayerCount > 0) {
+        counts.set("player", (counts.get("player") || 0) + unknownPlayerCount);
+      }
+      for (const role of all) {
+        role.userCount = counts.get(role.slug) || 0;
+      }
+    }
+
+    return all;
+  }
+
+  async resolveRolesForSlug(rawSlug: string): Promise<ResolvedAccountRoles> {
+    const slug = String(rawSlug || "").trim().toLowerCase();
+    if (slug === "admin") {
+      return {
+        role: "admin",
+        roleName: BUILTIN_ADMIN_ROLE.name,
+        roleBadge: BUILTIN_ADMIN_ROLE.badge,
+        roleColor: BUILTIN_ADMIN_ROLE.color,
+        isAdmin: true,
+        isStreamer: true,
+        canOpenAdmin: true,
+        permissions: [...ALL_ADMIN_PERMISSIONS],
+      };
+    }
+
+    if (slug && slug !== "player") {
+      const row = await this.db.first<{
+        slug: string;
+        name: string;
+        description: string;
+        badge: string;
+        color: string;
+        permissions_json: string;
+        is_system: number;
+        sort_order: number;
+      }>(
+        `SELECT slug, name, description, badge, color, permissions_json, is_system, sort_order
+         FROM site_roles
+         WHERE slug = ?`,
+        slug,
+      );
+      const record = row
+        ? this.mapDbRoleRow(row)
+        : slug === "streamer"
+          ? BUILTIN_STREAMER_FALLBACK
+          : null;
+      if (record) {
+        return {
+          role: record.slug,
+          roleName: record.name,
+          roleBadge: record.badge,
+          roleColor: record.color,
+          isAdmin: false,
+          isStreamer: record.permissions.includes("raffles"),
+          canOpenAdmin: record.permissions.length > 0,
+          permissions: record.permissions,
+        };
+      }
+    }
+
+    return {
+      role: "player",
+      roleName: BUILTIN_PLAYER_ROLE.name,
+      roleBadge: "",
+      roleColor: "",
+      isAdmin: false,
+      isStreamer: false,
+      canOpenAdmin: false,
+      permissions: [],
+    };
+  }
+
+  private async resolvePersonRoles(person: Person): Promise<ResolvedAccountRoles> {
+    if (person.role === "admin") {
+      return this.resolveRolesForSlug("admin");
+    }
+    if (person.role && person.role !== "player") {
+      const resolved = await this.resolveRolesForSlug(person.role);
+      if (resolved.role !== "player") {
+        return resolved;
+      }
+    }
+    if (this.matchesEnvStreamer(person)) {
+      return this.resolveRolesForSlug("streamer");
+    }
+    return this.resolveRolesForSlug("player");
   }
 
   private teamDomain(): string {
@@ -280,41 +511,64 @@ export class AccessService {
     return { ok: false, status: 401, error: "Unauthorized" };
   }
 
-  async requireStreamer(req: Request): Promise<AdminGate> {
-    const streamerActor = await this.checkSessionStreamer(req);
-    if (streamerActor) {
-      return { ok: true, actor: streamerActor };
-    }
-
-    const adminGate = await this.requireAdmin(req);
-    if (adminGate.ok) return adminGate;
-
-    if (!this.accessConfigured() && !this.streamerAllowlistConfigured()) {
-      const { person } = await this.session.loadPerson(req);
-      if (person && (person.emailVerified || person.kickUserId)) {
-        return { ok: false, status: 403, error: "Forbidden" };
-      }
-      return { ok: false, status: 401, error: "Unauthorized" };
-    }
-
-    return adminGate;
-  }
-
-  async resolveAccountRoles(
+  async requireAnyPermission(
     req: Request,
-  ): Promise<{ role: UserRole; isAdmin: boolean; isStreamer: boolean }> {
+    required: readonly AdminPermission[],
+  ): Promise<StaffGate> {
+    const adminGate = await this.requireAdmin(req);
+    if (adminGate.ok) {
+      return {
+        ok: true,
+        actor: adminGate.actor,
+        role: "admin",
+        isAdmin: true,
+        permissions: [...ALL_ADMIN_PERMISSIONS],
+      };
+    }
+
     const { person } = await this.session.loadPerson(req);
     if (!person || (!person.emailVerified && !person.kickUserId)) {
-      return { role: "player", isAdmin: false, isStreamer: false };
+      return adminGate.status === 503
+        ? adminGate
+        : { ok: false, status: 401, error: "Unauthorized" };
+    }
+
+    const resolved = await this.resolvePersonRoles(person);
+    if (required.some((perm) => resolved.permissions.includes(perm))) {
+      return {
+        ok: true,
+        actor: { sub: 1, email: this.actorEmailForPerson(person) },
+        role: resolved.role,
+        isAdmin: false,
+        permissions: resolved.permissions,
+      };
+    }
+
+    return { ok: false, status: 403, error: "Forbidden" };
+  }
+
+  async requirePermission(req: Request, perm: AdminPermission): Promise<StaffGate> {
+    return this.requireAnyPermission(req, [perm]);
+  }
+
+  async requireStaff(req: Request): Promise<StaffGate> {
+    return this.requireAnyPermission(req, ALL_ADMIN_PERMISSIONS);
+  }
+
+  async requireStreamer(req: Request): Promise<AdminGate> {
+    const gate = await this.requirePermission(req, "raffles");
+    return gate.ok ? { ok: true, actor: gate.actor } : gate;
+  }
+
+  async resolveAccountRoles(req: Request): Promise<ResolvedAccountRoles> {
+    const { person } = await this.session.loadPerson(req);
+    if (!person || (!person.emailVerified && !person.kickUserId)) {
+      return this.resolveRolesForSlug("player");
     }
     const adminGate = await this.requireAdmin(req);
     if (adminGate.ok) {
-      return { role: "admin", isAdmin: true, isStreamer: true };
+      return this.resolveRolesForSlug("admin");
     }
-    const streamerGate = await this.requireStreamer(req);
-    if (streamerGate.ok) {
-      return { role: "streamer", isAdmin: false, isStreamer: true };
-    }
-    return { role: "player", isAdmin: false, isStreamer: false };
+    return this.resolvePersonRoles(person);
   }
 }

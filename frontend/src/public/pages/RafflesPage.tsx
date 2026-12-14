@@ -10,7 +10,7 @@ import { getJson, streamerApi } from "../lib/api";
 import { countdown } from "../lib/boards";
 import { reduceMotion } from "../lib/format";
 import { buildRaffleEntryPath } from "../lib/raffleJoin";
-import type { Raffle, RaffleList, RafflesMine } from "../lib/types";
+import { hasAdminPermission, type Raffle, type RaffleList, type RafflesMine } from "../lib/types";
 import { useSession } from "../state/session";
 import { useUi } from "../state/ui";
 
@@ -217,7 +217,9 @@ export function RafflesPage() {
   const { account, signedIn, accountRev } = useSession();
   const { dataRev } = useUi();
 
-  const canManage = Boolean(signedIn && (account?.isStreamer || account?.isAdmin));
+  const canManage = Boolean(
+    signedIn && (account?.isStreamer || hasAdminPermission(account, "raffles")),
+  );
 
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [raffles, setRaffles] = useState<Raffle[]>([]);

@@ -15,6 +15,8 @@ export interface SessionValue {
   accountRev: number;
   /** Replace the account everywhere (was the `kdeenoff-account` event). */
   applyAccount: (account: Account | null) => void;
+  /** Re-fetch /api/kick/me and apply the latest account & permissions. */
+  refreshAccount: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
@@ -34,6 +36,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setStatus("ready");
     setAccount(next);
     setAccountRev((n) => n + 1);
+  }, []);
+
+  const refreshAccount = useCallback(async () => {
+    const mine = ++seq.current;
+    try {
+      const data = await getJson<Account>("/api/kick/me", { cache: "no-store" });
+      if (mine !== seq.current) return;
+      setStatus("ready");
+      setAccount(data);
+      setAccountRev((n) => n + 1);
+    } catch {
+      /* ignore transient refresh failure */
+    }
   }, []);
 
   useEffect(() => {
@@ -62,8 +77,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signedIn: isSignedIn(account),
       accountRev,
       applyAccount,
+      refreshAccount,
     }),
-    [status, account, accountRev, applyAccount],
+    [status, account, accountRev, applyAccount, refreshAccount],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

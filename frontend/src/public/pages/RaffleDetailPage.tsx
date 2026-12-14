@@ -41,13 +41,14 @@ import {
   isSiteRegistered,
   setPendingRaffleJoin,
 } from "../lib/raffleJoin";
-import type {
-  Raffle,
-  RaffleDetailResponse,
-  RaffleJoin,
-  RaffleParticipant,
-  RaffleWinner,
-  SiteSettings,
+import {
+  hasAdminPermission,
+  type Raffle,
+  type RaffleDetailResponse,
+  type RaffleJoin,
+  type RaffleParticipant,
+  type RaffleWinner,
+  type SiteSettings,
 } from "../lib/types";
 import { useSession } from "../state/session";
 import { useUi } from "../state/ui";
@@ -265,7 +266,9 @@ export function RaffleDetailPage() {
   const { status: sessionStatus, account, signedIn, accountRev } = useSession();
   const { dataRev, openRaffleModal } = useUi();
 
-  const canManage = Boolean(signedIn && (account?.isStreamer || account?.isAdmin));
+  const canManage = Boolean(
+    signedIn && (account?.isStreamer || hasAdminPermission(account, "raffles")),
+  );
 
   const [status, setStatus] = useState<"loading" | "ready" | "notfound" | "error">("loading");
   const [raffle, setRaffle] = useState<Raffle | null>(null);

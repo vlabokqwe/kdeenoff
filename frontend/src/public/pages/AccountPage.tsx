@@ -206,8 +206,13 @@ export function AccountPage() {
         partnerUsername?: string;
         raffleBan?: NonNullable<typeof account>["raffleBan"];
         role?: UserRole;
+        roleName?: string;
+        roleBadge?: string;
+        roleColor?: string;
         isAdmin?: boolean;
         isStreamer?: boolean;
+        canOpenAdmin?: boolean;
+        permissions?: NonNullable<typeof account>["permissions"];
       }>("/api/account/email/confirm", {
         code: codeInput,
       });
@@ -220,8 +225,13 @@ export function AccountPage() {
         partnerUsername: String(body.partnerUsername ?? account?.partnerUsername ?? "").trim(),
         raffleBan: body.raffleBan !== undefined ? body.raffleBan : (account?.raffleBan ?? null),
         role: body.role ?? account?.role,
+        roleName: body.roleName ?? account?.roleName,
+        roleBadge: body.roleBadge ?? account?.roleBadge,
+        roleColor: body.roleColor ?? account?.roleColor,
         isAdmin: Boolean(body.isAdmin ?? account?.isAdmin),
         isStreamer: Boolean(body.isStreamer ?? account?.isStreamer),
+        canOpenAdmin: Boolean(body.canOpenAdmin ?? account?.canOpenAdmin),
+        permissions: body.permissions ?? account?.permissions,
       });
     } catch (err) {
       showEmailError(errorCode(err));

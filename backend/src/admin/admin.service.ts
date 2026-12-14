@@ -45,6 +45,19 @@ import {
 } from "../leaderboards/lb-spot-prizes";
 import { PartnerSyncService } from "../partner-sync/partner-sync.service";
 import { sanitizeAdminBoard } from "../partner-sync/partner-sync.types";
+import { AccessService, type StaffGate } from "../access/access.service";
+import {
+  ALL_ADMIN_PERMISSIONS,
+  type AdminPermission,
+  PERMISSION_CATALOG,
+  ROLE_SLUG_RE,
+  cleanRoleBadge,
+  cleanRoleColor,
+  parsePermissionsList,
+  toRoleSlug,
+} from "../access/roles";
+import { FollowersChatService } from "../followers-chat/followers-chat.service";
+import { NewsService } from "../news/news.service";
 import { RafflesService } from "../raffles/raffles.service";
 import { normalizeUserRole, type UserRole } from "../session/session.service";
 import { WagerGrowthService } from "../wager-growth/wager-growth.service";
@@ -103,12 +116,27 @@ export class AdminService {
   constructor(
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
+    private readonly access: AccessService,
     private readonly wagerGrowth: WagerGrowthService,
     private readonly raffles: RafflesService,
     private readonly partnerSync: PartnerSyncService,
+    private readonly news: NewsService,
+    private readonly followersChat: FollowersChatService,
   ) { }
 
-  async handleAdmin(req: Request, actor: Actor): Promise<HttpResult> {
+  async handleAdmin(
+    req: Request,
+    staffOrActor: Extract<StaffGate, { ok: true }> | Actor,
+  ): Promise<HttpResult> {
+    const isStaffGate = "actor" in staffOrActor;
+    const actor: Actor = isStaffGate ? staffOrActor.actor : staffOrActor;
+    const isAdmin = isStaffGate ? staffOrActor.isAdmin : true;
+    const role = isStaffGate ? staffOrActor.role : "admin";
+    const permissions: readonly AdminPermission[] = isStaffGate
+      ? staffOrActor.permissions
+      : ALL_ADMIN_PERMISSIONS;
+    const hasPerm = (perm: AdminPermission): boolean => isAdmin || permissions.includes(perm);
+
     const csrf = verifyCsrf(req);
     if (!csrf.ok) return forbidden(csrf.error);
     const m = req.method.toUpperCase();
@@ -131,37 +159,261 @@ export class AdminService {
     if (segs.length === 1 && segs[0] === "me" && m === "GET") {
       return jsonResponse({
         ok: true,
-        role: "admin",
+        role,
+        isAdmin,
+        permissions,
         user: actor,
       });
     }
 
     if (segs.length === 1 && segs[0] === "overview" && m === "GET") {
+      if (!hasPerm("overview")) return forbidden("Forbidden");
       return this.handleOverview(actor);
     }
 
     if (segs[0] === "demo") {
+      if (segs.length === 1 && m === "GET") {
+        if (!hasPerm("overview")) return forbidden("Forbidden");
+      } else if (!isAdmin) {
+        return forbidden("Only administrators can purge demo data");
+      }
       return this.handleDemo(segs.slice(1), m, actor);
     }
 
     if (segs[0] === "leaderboards") {
+      if (!hasPerm("leaderboards")) return forbidden("Forbidden");
       return this.handleLeaderboards(req, segs.slice(1), m, actor);
     }
 
     if (segs[0] === "raffles") {
+      if (!hasPerm("raffles")) return forbidden("Forbidden");
       return this.raffles.handleAdminRaffles(req, segs.slice(1), m, actor);
     }
 
+    if (segs[0] === "news") {
+      if (!hasPerm("news")) return forbidden("Forbidden");
+      return this.news.handleAdminNews(req, segs.slice(1), m, actor);
+    }
+
+    if (segs[0] === "chat") {
+      const canStudio = hasPerm("chat_studio");
+      const canModerate = hasPerm("chat_moderate") || canStudio;
+      if (!canModerate && !canStudio) return forbidden("Forbidden");
+      return this.followersChat.handleAdminChat(req, segs.slice(1), m, actor, {
+        canModerate,
+        canStudio,
+      });
+    }
+
+    if (segs[0] === "roles") {
+      return this.handleRoles(req, segs.slice(1), m, actor, isAdmin, hasPerm("users"));
+    }
+
     if (segs[0] === "users") {
-      return this.handleUsers(req, segs.slice(1), m, actor);
+      if (!hasPerm("users")) return forbidden("Forbidden");
+      return this.handleUsers(req, segs.slice(1), m, actor, isAdmin);
     }
 
     if (segs[0] === "site") {
+      if (!hasPerm("settings")) return forbidden("Forbidden");
       return this.handleSite(req, segs.slice(1), m, actor);
     }
 
     if (segs[0] === "audit") {
+      if (!hasPerm("audit")) return forbidden("Forbidden");
       return this.handleAudit(req);
+    }
+
+    return notFound();
+  }
+
+  private async handleRoles(
+    req: Request,
+    segs: string[],
+    m: string,
+    actor: Actor,
+    isAdmin: boolean,
+    canViewUsers: boolean,
+  ): Promise<HttpResult> {
+    if (segs.length === 0 && m === "GET") {
+      if (!isAdmin && !canViewUsers) return forbidden("Forbidden");
+      const roles = await this.access.listAllRoles(true);
+      return jsonResponse({ roles, permissionCatalog: PERMISSION_CATALOG });
+    }
+
+    if (!isAdmin) {
+      return forbidden("Only administrators can manage roles");
+    }
+
+    const now = Date.now();
+
+    if (segs.length === 0 && m === "POST") {
+      const body = await readBody(req);
+      if (!body) return badRequest("Invalid payload");
+
+      const name = asTrimmed(body.name).replace(/\s+/g, " ").slice(0, 40);
+      if (name.length < 2) return badRequest("Role name must be at least 2 characters");
+
+      const rawSlug = body.slug !== undefined && asTrimmed(body.slug) ? body.slug : name;
+      const slug = toRoleSlug(rawSlug);
+      if (!ROLE_SLUG_RE.test(slug)) {
+        return badRequest(
+          "Role slug must be 2-32 characters starting with a letter (a-z, 0-9, -, _)",
+        );
+      }
+      if (slug === "player" || slug === "admin" || slug === "streamer") {
+        return badRequest(`"${slug}" is a built-in role slug`);
+      }
+
+      const existing = await this.db.first(`SELECT 1 FROM site_roles WHERE slug = ?`, slug);
+      if (existing) {
+        return jsonResponse({ error: "A role with this slug already exists" }, 409);
+      }
+
+      const description = asTrimmed(body.description).slice(0, 160);
+      const badge = cleanRoleBadge(body.badge);
+      const color = cleanRoleColor(body.color);
+      const permissions = parsePermissionsList(body.permissions);
+      if (permissions.length === 0) {
+        return badRequest("Select at least one permission for this role");
+      }
+
+      await this.db.run(
+        `INSERT INTO site_roles (
+           slug, name, description, badge, color, permissions_json,
+           is_system, sort_order, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, 0, 20, ?, ?)`,
+        slug,
+        name,
+        description,
+        badge,
+        color,
+        JSON.stringify(permissions),
+        now,
+        now,
+      );
+
+      await this.audit.audit(actor, "role.create", slug, {
+        name,
+        badge: badge || null,
+        permissions,
+      });
+
+      const roles = await this.access.listAllRoles(true);
+      const created = roles.find((r) => r.slug === slug) || null;
+      return jsonResponse({ ok: true, role: created, roles });
+    }
+
+    if (segs.length === 1) {
+      const slug = asTrimmed(segs[0]).toLowerCase();
+      if (!slug) return notFound();
+
+      if (m === "PATCH") {
+        if (slug === "player" || slug === "admin") {
+          return badRequest("Built-in Player and Admin roles cannot be modified");
+        }
+        const current = await this.db.first<{
+          slug: string;
+          name: string;
+          description: string;
+          badge: string;
+          color: string;
+          permissions_json: string;
+          is_system: number;
+        }>(
+          `SELECT slug, name, description, badge, color, permissions_json, is_system
+           FROM site_roles WHERE slug = ?`,
+          slug,
+        );
+        if (!current) return notFound("Role not found");
+
+        const body = await readBody(req);
+        if (!body) return badRequest("Invalid payload");
+
+        const nextName =
+          body.name !== undefined
+            ? asTrimmed(body.name).replace(/\s+/g, " ").slice(0, 40)
+            : String(current.name || slug);
+        if (nextName.length < 2) {
+          return badRequest("Role name must be at least 2 characters");
+        }
+        const nextDescription =
+          body.description !== undefined
+            ? asTrimmed(body.description).slice(0, 160)
+            : String(current.description || "");
+        const nextBadge =
+          body.badge !== undefined ? cleanRoleBadge(body.badge) : cleanRoleBadge(current.badge);
+        const nextColor =
+          body.color !== undefined ? cleanRoleColor(body.color) : cleanRoleColor(current.color);
+        const nextPermissions =
+          body.permissions !== undefined
+            ? parsePermissionsList(body.permissions)
+            : parsePermissionsList(current.permissions_json);
+        if (nextPermissions.length === 0) {
+          return badRequest("Select at least one permission for this role");
+        }
+
+        await this.db.run(
+          `UPDATE site_roles
+           SET name = ?, description = ?, badge = ?, color = ?, permissions_json = ?, updated_at = ?
+           WHERE slug = ?`,
+          nextName,
+          nextDescription,
+          nextBadge,
+          nextColor,
+          JSON.stringify(nextPermissions),
+          now,
+          slug,
+        );
+
+        await this.audit.audit(actor, "role.update", slug, {
+          name: nextName,
+          badge: nextBadge || null,
+          permissions: nextPermissions,
+        });
+
+        const roles = await this.access.listAllRoles(true);
+        const updated = roles.find((r) => r.slug === slug) || null;
+        return jsonResponse({ ok: true, role: updated, roles });
+      }
+
+      if (m === "DELETE") {
+        if (slug === "player" || slug === "admin" || slug === "streamer") {
+          return badRequest("System roles cannot be deleted");
+        }
+        const current = await this.db.first<{ slug: string; name: string; is_system: number }>(
+          `SELECT slug, name, is_system FROM site_roles WHERE slug = ?`,
+          slug,
+        );
+        if (!current) return notFound("Role not found");
+        if (Number(current.is_system) === 1) {
+          return badRequest("System roles cannot be deleted");
+        }
+
+        const countRow = await this.db.first<{ c: number }>(
+          `SELECT COUNT(*) AS c FROM site_people WHERE LOWER(TRIM(COALESCE(role, 'player'))) = ?`,
+          slug,
+        );
+        const reassignedUsers = Number(countRow?.c) || 0;
+
+        await this.db.batch([
+          this.db.stmt(
+            `UPDATE site_people SET role = 'player', updated_at = ?
+             WHERE LOWER(TRIM(COALESCE(role, 'player'))) = ?`,
+            now,
+            slug,
+          ),
+          this.db.stmt(`DELETE FROM site_roles WHERE slug = ?`, slug),
+        ]);
+
+        await this.audit.audit(actor, "role.delete", slug, {
+          name: current.name,
+          reassignedUsers,
+        });
+
+        const roles = await this.access.listAllRoles(true);
+        return jsonResponse({ ok: true, reassignedUsers, roles });
+      }
     }
 
     return notFound();
@@ -1627,16 +1879,38 @@ export class AdminService {
     segs: string[],
     m: string,
     actor: Actor,
+    isAdmin: boolean,
   ): Promise<HttpResult> {
     const now = Date.now();
+    const knownRoles = await this.access.listAllRoles(true);
+    const knownRoleSlugs = new Set(knownRoles.map((r) => r.slug));
+    const resolveKnownRole = (raw: unknown): UserRole => {
+      const normalized = normalizeUserRole(raw);
+      return knownRoleSlugs.has(normalized) ? normalized : "player";
+    };
 
     if (segs.length === 0 && m === "GET") {
+      const wagerRows = await this.db.all<{ uname: string; total: number }>(
+        `SELECT LOWER(TRIM(p.username)) AS uname, COALESCE(SUM(p.wagered_cents), 0) AS total
+         FROM lb_players p
+         JOIN leaderboards l ON l.id = p.board_id
+         WHERE l.is_demo = 0 AND TRIM(p.username) != ''
+         GROUP BY LOWER(TRIM(p.username))`,
+      );
+      const wagerByName = new Map<string, number>();
+      for (const wr of wagerRows) {
+        if (wr.uname) wagerByName.set(wr.uname, Number(wr.total) || 0);
+      }
+
       const peopleRows = await this.db.all<{
         person_id: string;
         email: string | null;
         email_verified_at: number | null;
         kick_user_id: string | null;
         role: string | null;
+        partner_username: string | null;
+        chat_allowed: number | null;
+        chat_muted: number | null;
         kick_name: string | null;
         avatar_url: string | null;
         created_at: number;
@@ -1650,6 +1924,9 @@ export class AdminService {
                 sp.email_verified_at,
                 sp.kick_user_id,
                 sp.role,
+                COALESCE(NULLIF(TRIM(sp.partner_username), ''), NULLIF(TRIM(ka.partner_username), ''), '') AS partner_username,
+                sp.chat_allowed,
+                sp.chat_muted,
                 ka.name AS kick_name,
                 ka.avatar_url,
                 sp.created_at,
@@ -1666,6 +1943,7 @@ export class AdminService {
       const orphanKicks = await this.db.all<{
         kick_user_id: string;
         kick_name: string;
+        partner_username: string | null;
         avatar_url: string;
         linked_at: number;
         updated_at: number;
@@ -1674,6 +1952,7 @@ export class AdminService {
       }>(
         `SELECT ka.kick_user_id,
                 ka.name AS kick_name,
+                ka.partner_username,
                 ka.avatar_url,
                 ka.linked_at,
                 ka.updated_at,
@@ -1688,6 +1967,10 @@ export class AdminService {
         ...peopleRows.map((r) => {
           const cleanKick = String(r.kick_name || "").trim();
           const cleanEmail = String(r.email || "").trim();
+          const partnerUsername = String(r.partner_username || "").trim();
+          const wageredCents = partnerUsername
+            ? wagerByName.get(partnerUsername.toLowerCase()) || 0
+            : 0;
           const resolvedAvatar =
             r.kick_user_id && cleanKick
               ? buildLeaderboardAvatarUrl(cleanKick)
@@ -1702,7 +1985,11 @@ export class AdminService {
             email_verified_at: r.email_verified_at,
             kick_user_id: r.kick_user_id || "",
             kick_name: r.kick_name || "",
-            role: normalizeUserRole(r.role),
+            partner_username: partnerUsername,
+            wagered_cents: wageredCents,
+            chat_allowed: Boolean(Number(r.chat_allowed)),
+            chat_muted: Boolean(Number(r.chat_muted)),
+            role: resolveKnownRole(r.role),
             avatar_url: resolvedAvatar,
             active_sessions: Number(r.active_sessions) || 0,
             raffle_entries_count: Number(r.raffle_entries_count) || 0,
@@ -1711,32 +1998,44 @@ export class AdminService {
             updated_at: Number(r.updated_at) || 0,
           };
         }),
-        ...orphanKicks.map((k) => ({
-          id: `kick:${k.kick_user_id}`,
-          person_id: null,
-          email: "",
-          email_verified: false,
-          email_verified_at: null,
-          kick_user_id: k.kick_user_id,
-          kick_name: k.kick_name || "",
-          role: "player" as UserRole,
-          avatar_url: buildNeutralAvatarUrl(),
-          active_sessions: 0,
-          raffle_entries_count: Number(k.raffle_entries_count) || 0,
-          raffles_won_count: Number(k.raffles_won_count) || 0,
-          created_at: Number(k.linked_at) || 0,
-          updated_at: Number(k.updated_at) || 0,
-        })),
+        ...orphanKicks.map((k) => {
+          const partnerUsername = String(k.partner_username || "").trim();
+          const wageredCents = partnerUsername
+            ? wagerByName.get(partnerUsername.toLowerCase()) || 0
+            : 0;
+          return {
+            id: `kick:${k.kick_user_id}`,
+            person_id: null,
+            email: "",
+            email_verified: false,
+            email_verified_at: null,
+            kick_user_id: k.kick_user_id,
+            kick_name: k.kick_name || "",
+            partner_username: partnerUsername,
+            wagered_cents: wageredCents,
+            chat_allowed: false,
+            chat_muted: false,
+            role: "player" as UserRole,
+            avatar_url: buildNeutralAvatarUrl(),
+            active_sessions: 0,
+            raffle_entries_count: Number(k.raffle_entries_count) || 0,
+            raffles_won_count: Number(k.raffles_won_count) || 0,
+            created_at: Number(k.linked_at) || 0,
+            updated_at: Number(k.updated_at) || 0,
+          };
+        }),
       ].sort((a, b) => b.updated_at - a.updated_at);
 
       return jsonResponse({
         users,
+        roles: knownRoles,
         stats: {
           totalUsers: users.length,
           verifiedEmails: users.filter((u) => u.email_verified).length,
           linkedKick: users.filter((u) => Boolean(u.kick_user_id)).length,
           streamers: users.filter((u) => u.role === "streamer").length,
           admins: users.filter((u) => u.role === "admin").length,
+          staff: users.filter((u) => u.role !== "player").length,
           activeSessions: users.reduce((acc, u) => acc + u.active_sessions, 0),
           totalEntries: users.reduce((acc, u) => acc + u.raffle_entries_count, 0),
         },
@@ -1751,11 +2050,13 @@ export class AdminService {
     if (segs.length === 1 && m === "GET") {
       if (isOrphanKick) {
         const ka = await this.db.first(
-          `SELECT kick_user_id, name AS kick_name, avatar_url, linked_at, updated_at
+          `SELECT kick_user_id, name AS kick_name, partner_username, avatar_url, linked_at, updated_at
            FROM kick_accounts WHERE kick_user_id = ?`,
           kickKey,
         );
         if (!ka) return notFound("User not found");
+        const partnerUsername = String(ka.partner_username || "").trim();
+        const wageredCents = await this.followersChat.getPartnerWageredCents(partnerUsername);
         const entries = await this.db.all(
           `SELECT re.id, re.raffle_id, re.created_at,
                   r.title, r.prize, r.winner, r.starts_at, r.ends_at, r.hidden
@@ -1774,6 +2075,10 @@ export class AdminService {
             email_verified_at: null,
             kick_user_id: ka.kick_user_id,
             kick_name: ka.kick_name || "",
+            partner_username: partnerUsername,
+            wagered_cents: wageredCents,
+            chat_allowed: false,
+            chat_muted: false,
             role: "player" as UserRole,
             avatar_url: buildNeutralAvatarUrl(),
             created_at: ka.linked_at,
@@ -1786,6 +2091,8 @@ export class AdminService {
 
       const sp = await this.db.first(
         `SELECT sp.id AS person_id, sp.email, sp.email_verified_at, sp.kick_user_id, sp.role,
+                sp.chat_allowed, sp.chat_muted,
+                COALESCE(NULLIF(TRIM(sp.partner_username), ''), NULLIF(TRIM(ka.partner_username), ''), '') AS partner_username,
                 sp.created_at, sp.updated_at, ka.name AS kick_name, ka.avatar_url
          FROM site_people sp
          LEFT JOIN kick_accounts ka ON ka.kick_user_id = sp.kick_user_id
@@ -1793,6 +2100,9 @@ export class AdminService {
         rawId,
       );
       if (!sp) return notFound("User not found");
+
+      const partnerUsername = String(sp.partner_username || "").trim();
+      const wageredCents = await this.followersChat.getPartnerWageredCents(partnerUsername);
 
       const sessions = await this.db.all(
         `SELECT created_at, expires_at FROM site_sessions
@@ -1831,7 +2141,11 @@ export class AdminService {
           email_verified_at: sp.email_verified_at,
           kick_user_id: sp.kick_user_id || "",
           kick_name: sp.kick_name || "",
-          role: normalizeUserRole(sp.role),
+          partner_username: partnerUsername,
+          wagered_cents: wageredCents,
+          chat_allowed: Boolean(Number(sp.chat_allowed)),
+          chat_muted: Boolean(Number(sp.chat_muted)),
+          role: resolveKnownRole(sp.role),
           avatar_url: spAvatar,
           created_at: sp.created_at,
           updated_at: sp.updated_at,
@@ -1842,9 +2156,10 @@ export class AdminService {
     }
 
     if (segs.length === 2 && segs[1] === "role" && m === "PATCH") {
+      if (!isAdmin) return forbidden("Only administrators can assign roles");
       const body = await readBody(req);
       const rawRole = asTrimmed(body?.role).toLowerCase();
-      if (rawRole !== "player" && rawRole !== "streamer" && rawRole !== "admin") {
+      if (!knownRoleSlugs.has(rawRole)) {
         return badRequest("Invalid role");
       }
       const nextRole: UserRole = rawRole;
@@ -1912,11 +2227,155 @@ export class AdminService {
       return jsonResponse({ ok: true, id: rawId, role: nextRole });
     }
 
+    if (segs.length === 2 && segs[1] === "chat" && m === "PATCH") {
+      const body = await readBody(req);
+      if (!body) return badRequest("Invalid payload");
+
+      let targetId = rawId;
+      let targetKickId = kickKey;
+      let currentAllowed = false;
+      let currentMuted = false;
+      let currentPartner = "";
+
+      if (isOrphanKick) {
+        const ka = await this.db.first<{
+          kick_user_id: string;
+          name: string | null;
+          partner_username: string | null;
+        }>(
+          `SELECT kick_user_id, name, partner_username FROM kick_accounts WHERE kick_user_id = ?`,
+          kickKey,
+        );
+        if (!ka) return notFound("User not found");
+        const existingPerson = await this.db.first<{
+          id: string;
+          chat_allowed: number;
+          chat_muted: number;
+          partner_username: string | null;
+        }>(
+          `SELECT id, chat_allowed, chat_muted, partner_username FROM site_people WHERE kick_user_id = ?`,
+          kickKey,
+        );
+        if (existingPerson) {
+          targetId = existingPerson.id;
+          currentAllowed = Number(existingPerson.chat_allowed) === 1;
+          currentMuted = Number(existingPerson.chat_muted) === 1;
+          currentPartner = String(
+            existingPerson.partner_username || ka.partner_username || "",
+          ).trim();
+        } else {
+          const createdId = randomB64url(16);
+          await this.db.run(
+            `INSERT INTO site_people (id, email, email_verified_at, kick_user_id, partner_username, created_at, updated_at)
+             VALUES (?, NULL, NULL, ?, ?, ?, ?)`,
+            createdId,
+            kickKey,
+            String(ka.partner_username || "").trim() || null,
+            now,
+            now,
+          );
+          targetId = createdId;
+          currentPartner = String(ka.partner_username || "").trim();
+        }
+      } else {
+        const sp = await this.db.first<{
+          id: string;
+          kick_user_id: string | null;
+          role: string | null;
+          chat_allowed: number;
+          chat_muted: number;
+          partner_username: string | null;
+        }>(
+          `SELECT id, kick_user_id, role, chat_allowed, chat_muted, partner_username FROM site_people WHERE id = ?`,
+          rawId,
+        );
+        if (!sp) return notFound("User not found");
+        if (!isAdmin && normalizeUserRole(sp.role) === "admin") {
+          return forbidden("Cannot modify an administrator account");
+        }
+        targetId = sp.id;
+        targetKickId = String(sp.kick_user_id || "");
+        currentAllowed = Number(sp.chat_allowed) === 1;
+        currentMuted = Number(sp.chat_muted) === 1;
+        currentPartner = String(sp.partner_username || "").trim();
+      }
+
+      const nextAllowed =
+        body.chat_allowed !== undefined ? asBool(body.chat_allowed) : currentAllowed;
+      if (nextAllowed === null) return badRequest("Invalid chat_allowed flag");
+
+      const nextMuted =
+        body.chat_muted !== undefined ? asBool(body.chat_muted) : currentMuted;
+      if (nextMuted === null) return badRequest("Invalid chat_muted flag");
+
+      let nextPartner = currentPartner;
+      if (body.partner_username !== undefined) {
+        const cleaned = String(body.partner_username || "")
+          .trim()
+          .replace(/\s+/g, " ");
+        if (
+          cleaned.length > 48 ||
+          (cleaned.length > 0 && cleaned.length < 2) ||
+          /[\u0000-\u001f\u007f<>"'`\\]/.test(cleaned)
+        ) {
+          return badRequest("Partner username must be empty or 2-48 valid characters");
+        }
+        nextPartner = cleaned;
+      }
+
+      const stmts: BoundStatement[] = [
+        this.db.stmt(
+          `UPDATE site_people
+           SET chat_allowed = ?, chat_muted = ?, partner_username = ?, updated_at = ?
+           WHERE id = ?`,
+          nextAllowed ? 1 : 0,
+          nextMuted ? 1 : 0,
+          nextPartner || null,
+          now,
+          targetId,
+        ),
+      ];
+      if (targetKickId) {
+        stmts.push(
+          this.db.stmt(
+            `UPDATE kick_accounts SET partner_username = ?, updated_at = ? WHERE kick_user_id = ?`,
+            nextPartner || null,
+            now,
+            targetKickId,
+          ),
+        );
+      }
+      await this.db.batch(stmts);
+      const wageredCents = await this.followersChat.getPartnerWageredCents(nextPartner);
+      await this.audit.audit(actor, "user.chat_access", targetId, {
+        chat_allowed: nextAllowed,
+        chat_muted: nextMuted,
+        partner_username: nextPartner || null,
+      });
+
+      return jsonResponse({
+        ok: true,
+        id: targetId,
+        chat_allowed: nextAllowed,
+        chat_muted: nextMuted,
+        partner_username: nextPartner,
+        wagered_cents: wageredCents,
+      });
+    }
+
     if (segs.length === 2 && segs[1] === "revoke-sessions" && m === "POST") {
       if (isOrphanKick) {
         await this.db.run(`DELETE FROM kick_sessions WHERE kick_user_id = ?`, kickKey);
         await this.audit.audit(actor, "user.revoke_sessions", rawId, {});
         return jsonResponse({ ok: true, revoked: 0 });
+      }
+      const targetPerson = await this.db.first<{ role: string | null }>(
+        `SELECT role FROM site_people WHERE id = ?`,
+        rawId,
+      );
+      if (!targetPerson) return notFound("User not found");
+      if (!isAdmin && normalizeUserRole(targetPerson.role) === "admin") {
+        return forbidden("Cannot modify an administrator account");
       }
       const res = await this.db.run(`DELETE FROM site_sessions WHERE person_id = ?`, rawId);
       await this.audit.audit(actor, "user.revoke_sessions", rawId, { revoked: res.changes });
@@ -1924,6 +2383,7 @@ export class AdminService {
     }
 
     if (segs.length === 1 && m === "DELETE") {
+      if (!isAdmin) return forbidden("Only administrators can delete user accounts");
       if (isOrphanKick) {
         await this.db.batch([
           this.db.stmt(`DELETE FROM kick_sessions WHERE kick_user_id = ?`, kickKey),
@@ -2057,6 +2517,12 @@ export class AdminService {
         clauses.push(`action LIKE 'raffle.%'`);
       } else if (domain === "users") {
         clauses.push(`action LIKE 'user.%'`);
+      } else if (domain === "roles") {
+        clauses.push(`action LIKE 'role.%'`);
+      } else if (domain === "chat") {
+        clauses.push(`action LIKE 'chat.%'`);
+      } else if (domain === "news") {
+        clauses.push(`action LIKE 'news.%'`);
       } else if (domain === "site") {
         clauses.push(`action LIKE 'site.%'`);
       } else if (domain === "demo") {

@@ -9,7 +9,16 @@ const ADMIN_CHANNEL = "kdeenoff-admin";
 
 export type HomeSection = "home" | "bonus" | "contacts";
 export type LoaderMode = "initial" | "demo";
-export type AdminTab = "overview" | "leaderboards" | "raffles" | "users" | "settings" | "audit";
+export type AdminTab =
+  | "overview"
+  | "leaderboards"
+  | "raffles"
+  | "news"
+  | "chat"
+  | "users"
+  | "roles"
+  | "settings"
+  | "audit";
 export type RaffleModalKind = "joined" | "kick-required";
 export type AuthModalMode = "login" | "register";
 
@@ -20,9 +29,16 @@ export interface RaffleModalState {
   rafflePrize?: string;
 }
 
+export type AdminNewsFocus =
+  | { mode: "create" }
+  | { mode: "edit"; id: number }
+  | { mode: "header" }
+  | null;
+
 export interface OpenAdminOptions {
   tab?: AdminTab;
   boardSlug?: string | null;
+  newsFocus?: AdminNewsFocus;
 }
 
 export interface UiValue {
@@ -51,10 +67,12 @@ export interface UiValue {
   adminOpen: boolean;
   adminTab: AdminTab;
   adminBoardSlug: string | null;
+  adminNewsFocus: AdminNewsFocus;
   openAdmin: (options?: OpenAdminOptions) => void;
   closeAdmin: () => void;
   setAdminTab: (tab: AdminTab) => void;
   setAdminBoardSlug: (slug: string | null) => void;
+  clearAdminNewsFocus: () => void;
   /** Raffle participation onboarding / confirmation modals. */
   raffleModal: RaffleModalState | null;
   openRaffleModal: (modal: RaffleModalState) => void;
@@ -96,6 +114,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [adminOpen, setAdminOpen] = useState(false);
   const [adminTab, setAdminTab] = useState<AdminTab>("overview");
   const [adminBoardSlug, setAdminBoardSlug] = useState<string | null>(null);
+  const [adminNewsFocus, setAdminNewsFocus] = useState<AdminNewsFocus>(null);
   const [raffleModal, setRaffleModal] = useState<RaffleModalState | null>(null);
   const [authModal, setAuthModal] = useState<AuthModalMode | null>(null);
   const [dataRev, setDataRev] = useState(0);
@@ -103,7 +122,12 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const openAdmin = useCallback((options?: OpenAdminOptions) => {
     if (options?.tab) setAdminTab(options.tab);
     if (options?.boardSlug !== undefined) setAdminBoardSlug(options.boardSlug);
+    if (options?.newsFocus !== undefined) setAdminNewsFocus(options.newsFocus);
     setAdminOpen(true);
+  }, []);
+
+  const clearAdminNewsFocus = useCallback(() => {
+    setAdminNewsFocus(null);
   }, []);
 
   const closeAdmin = useCallback(() => {
@@ -307,10 +331,12 @@ export function UiProvider({ children }: { children: ReactNode }) {
       adminOpen,
       adminTab,
       adminBoardSlug,
+      adminNewsFocus,
       openAdmin,
       closeAdmin,
       setAdminTab,
       setAdminBoardSlug,
+      clearAdminNewsFocus,
       raffleModal,
       openRaffleModal,
       closeRaffleModal,
@@ -337,8 +363,10 @@ export function UiProvider({ children }: { children: ReactNode }) {
       adminOpen,
       adminTab,
       adminBoardSlug,
+      adminNewsFocus,
       openAdmin,
       closeAdmin,
+      clearAdminNewsFocus,
       raffleModal,
       openRaffleModal,
       closeRaffleModal,

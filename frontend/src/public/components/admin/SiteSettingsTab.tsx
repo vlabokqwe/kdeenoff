@@ -86,6 +86,16 @@ const KNOWN_KEY_SET = new Set([
   "home_card_empiredrop_hidden",
   "empiredrop_signup_url",
   "empiredrop_promo_code",
+  "news_page_title",
+  "news_page_accent",
+  "news_page_subtitle",
+  "news_grid_cols",
+  "followers_chat_min_wagered_cents",
+  "followers_chat_discord_label",
+  "followers_chat_discord_url",
+  "followers_chat_locked",
+  "followers_chat_auto_sim_enabled",
+  "followers_chat_auto_sim_interval_sec",
 ]);
 
 export function SiteSettingsTab({ notify, onChanged }: SiteSettingsTabProps) {

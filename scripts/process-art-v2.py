@@ -218,6 +218,13 @@ ASSETS = {
     "v2-card-heat-h": ("deco/cards/heat-h.webp", "bg", 840, 88),
     "v2-card-heat-i": ("deco/cards/heat-i.webp", "bg", 840, 88),
     "v2-card-heat-j": ("deco/cards/heat-j.webp", "bg", 840, 88),
+    # channel news cards (full-bleed cover art)
+    "v2-news-empiredrop-race": ("deco/news/empiredrop-race.webp", "bg", 1280, 90),
+    "v2-news-empiredrop-boxes": ("deco/news/empiredrop-boxes.webp", "bg", 1280, 90),
+    "v2-news-raffle-draw": ("deco/news/raffle-draw.webp", "bg", 1280, 90),
+    "v2-news-raffle-tickets": ("deco/news/raffle-tickets.webp", "bg", 1280, 90),
+    "v2-news-code-kdeenoff": ("deco/news/code-kdeenoff.webp", "bg", 1280, 90),
+    "v2-news-code-neutral": ("deco/news/code-neutral.webp", "bg", 1280, 90),
     # home cloth icons вЂ” cutouts, then tiled by scripts/build-home-cloth.py
     "v2-cloth-bolt": ("bg/cloth-bolt.webp", "cut", 320, 90),
     "v2-cloth-coin": ("bg/cloth-coin.webp", "cut", 320, 90),

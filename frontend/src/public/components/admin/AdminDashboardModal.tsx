@@ -6,8 +6,10 @@ import { invalidateBoardsCache, invalidateSiteSettingsCache, slugFromPath } from
 import { useUi, type AdminTab } from "../../state/ui";
 import {
   IconActivity,
+  IconChat,
   IconClose,
   IconMoon,
+  IconNews,
   IconOverview,
   IconRefresh,
   IconShield,
@@ -18,9 +20,12 @@ import {
   IconUsers,
 } from "./AdminIcons";
 import { AuditLogTab } from "./AuditLogTab";
+import { FollowersChatTab } from "./FollowersChatTab";
 import { LeaderboardsTab } from "./LeaderboardsTab";
+import { NewsTab } from "./NewsTab";
 import { OverviewTab } from "./OverviewTab";
 import { RafflesTab } from "./RafflesTab";
+import { RolesTab } from "./RolesTab";
 import { SiteSettingsTab } from "./SiteSettingsTab";
 import { UsersTab } from "./UsersTab";
 import type { AdminOverviewData, ToastItem, ToastKind } from "./adminTypes";
@@ -38,9 +43,21 @@ const TAB_META: Record<AdminTab, { title: string; subtitle: string }> = {
     title: "Stream Raffles & Winner Studio",
     subtitle: "Launch giveaways, inspect Kick entrants, and draw cryptographic winners",
   },
+  news: {
+    title: "Channel News Studio",
+    subtitle: "Publish visual cards, highlighted inline text links, and page layout for /news/",
+  },
+  chat: {
+    title: "Followers Chat & Discord Bridge",
+    subtitle: "Send Discord/Site messages, manage personas, and configure wager-gate rules",
+  },
   users: {
     title: "Community Accounts",
     subtitle: "Inspect Kick & email identities, active browser sessions, and raffle history",
+  },
+  roles: {
+    title: "Roles & Permissions",
+    subtitle: "Create custom staff roles, badges, and granular studio permissions",
   },
   settings: {
     title: "Site Configuration",
@@ -325,6 +342,24 @@ export default function AdminDashboardModal() {
 
             <button
               type="button"
+              className={`kadm-nav__item${adminTab === "news" ? " is-active" : ""}`}
+              onClick={() => handleNavigateTab("news")}
+            >
+              <IconNews size={17} />
+              <span>Channel News</span>
+            </button>
+
+            <button
+              type="button"
+              className={`kadm-nav__item${adminTab === "chat" ? " is-active" : ""}`}
+              onClick={() => handleNavigateTab("chat")}
+            >
+              <IconChat size={17} />
+              <span>Followers Chat</span>
+            </button>
+
+            <button
+              type="button"
               className={`kadm-nav__item${adminTab === "users" ? " is-active" : ""}`}
               onClick={() => handleNavigateTab("users")}
             >
@@ -333,6 +368,15 @@ export default function AdminDashboardModal() {
               {kpis != null && (
                 <span className="kadm-nav__count">{kpis.totalUsers}</span>
               )}
+            </button>
+
+            <button
+              type="button"
+              className={`kadm-nav__item${adminTab === "roles" ? " is-active" : ""}`}
+              onClick={() => handleNavigateTab("roles")}
+            >
+              <IconShield size={17} />
+              <span>Roles</span>
             </button>
 
             <button
@@ -479,8 +523,24 @@ export default function AdminDashboardModal() {
                 />
               )}
 
+              {adminTab === "news" && (
+                <NewsTab
+                  notify={notify}
+                  onChanged={handleDataChanged}
+                  onOpenPublicPath={handleOpenPublicPath}
+                />
+              )}
+
+              {adminTab === "chat" && (
+                <FollowersChatTab notify={notify} onChanged={handleDataChanged} />
+              )}
+
               {adminTab === "users" && (
                 <UsersTab notify={notify} onChanged={handleDataChanged} />
+              )}
+
+              {adminTab === "roles" && (
+                <RolesTab notify={notify} onChanged={handleDataChanged} />
               )}
 
               {adminTab === "settings" && (

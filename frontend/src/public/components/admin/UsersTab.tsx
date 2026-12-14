@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNow } from "../../hooks/useNow";
 import { adminApi, errorCode } from "../../lib/api";
 import { safeAvatar } from "../../lib/format";
+import { useSession } from "../../state/session";
 import {
   IconClose,
   IconDownload,
@@ -18,6 +19,7 @@ import {
   downloadTextFile,
   fmtDateTime,
   relTime,
+  type AdminRoleDefinition,
   type AdminUser,
   type AdminUserDetail,
   type ToastKind,
@@ -28,6 +30,8 @@ type UserFilter = "all" | "streamers" | "kick" | "verified" | "sessions" | "entr
 interface UsersTabProps {
   notify: (text: string, kind?: ToastKind) => void;
   onChanged: () => void;
+  isAdmin?: boolean;
+  onManageRoles?: () => void;
 }
 
 interface UsersStats {
@@ -40,9 +44,16 @@ interface UsersStats {
   totalEntries: number;
 }
 
-export function UsersTab({ notify, onChanged }: UsersTabProps) {
+export function UsersTab({
+  notify,
+  onChanged,
+  isAdmin = true,
+  onManageRoles,
+}: UsersTabProps) {
   const now = useNow();
+  const { refreshAccount } = useSession();
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [roles, setRoles] = useState<AdminRoleDefinition[]>([]);
   const [stats, setStats] = useState<UsersStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<UserFilter>("all");
@@ -53,12 +64,24 @@ export function UsersTab({ notify, onChanged }: UsersTabProps) {
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [partnerDraft, setPartnerDraft] = useState("");
+
+  const rolesBySlug = useMemo(() => {
+    const map = new Map<string, AdminRoleDefinition>();
+    for (const r of roles) map.set(r.slug, r);
+    return map;
+  }, [roles]);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await adminApi<{ users?: AdminUser[]; stats?: UsersStats }>("/api/admin/users");
+      const res = await adminApi<{
+        users?: AdminUser[];
+        roles?: AdminRoleDefinition[];
+        stats?: UsersStats;
+      }>("/api/admin/users");
       setUsers(res.users || []);
+      if (Array.isArray(res.roles)) setRoles(res.roles);
       if (res.stats) setStats(res.stats);
     } catch (err) {
       notify(`Failed to load users: ${errorCode(err)}`, "error");
@@ -95,26 +118,33 @@ export function UsersTab({ notify, onChanged }: UsersTabProps) {
       void loadDetail(selectedId);
     } else {
       setDetail(null);
+      setPartnerDraft("");
     }
   }, [selectedId, loadDetail]);
+
+  useEffect(() => {
+    setPartnerDraft(detail?.user.partner_username || "");
+  }, [detail?.user.id, detail?.user.partner_username]);
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return users.filter((u) => {
-      if (filter === "streamers" && u.role !== "streamer" && u.role !== "admin") return false;
+      const roleSlug = u.role || "player";
+      if (filter === "streamers" && roleSlug === "player") return false;
       if (filter === "kick" && !u.kick_user_id) return false;
       if (filter === "verified" && !u.email_verified) return false;
       if (filter === "sessions" && u.active_sessions <= 0) return false;
       if (filter === "entrants" && u.raffle_entries_count <= 0) return false;
       if (q) {
-        const hay = `${u.kick_name} ${u.kick_user_id} ${u.email} ${u.id} ${u.role || "player"}`.toLowerCase();
+        const roleName = rolesBySlug.get(roleSlug)?.name || roleSlug;
+        const hay = `${u.kick_name} ${u.kick_user_id} ${u.email} ${u.partner_username || ""} ${u.id} ${roleSlug} ${roleName}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [users, filter, search]);
+  }, [users, filter, search, rolesBySlug]);
 
-  const handleRoleChange = async (id: string, nextRole: "player" | "streamer" | "admin") => {
+  const handleRoleChange = async (id: string, nextRole: string) => {
     setBusyAction("role");
     try {
       const res = await adminApi<{ ok?: boolean; id?: string; role?: string }>(
@@ -128,10 +158,38 @@ export function UsersTab({ notify, onChanged }: UsersTabProps) {
         await loadDetail(targetId, true);
       }
       await loadUsers();
+      await refreshAccount();
       onChanged();
-      notify(`Updated role to ${nextRole}`, "success");
+      const label = rolesBySlug.get(nextRole)?.name || nextRole;
+      notify(`Updated role to ${label}`, "success");
     } catch (err) {
       notify(`Role update failed: ${errorCode(err)}`, "error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleChatAccessUpdate = async (
+    id: string,
+    patch: { chat_allowed?: boolean; chat_muted?: boolean; partner_username?: string },
+  ) => {
+    setBusyAction("chat");
+    try {
+      const res = await adminApi<{ id?: string }>(
+        `/api/admin/users/${encodeURIComponent(id)}/chat`,
+        { method: "PATCH", body: patch },
+      );
+      const targetId = res.id || id;
+      if (targetId !== id) {
+        setSelectedId(targetId);
+      } else {
+        await loadDetail(targetId, true);
+      }
+      await loadUsers();
+      onChanged();
+      notify("Updated followers chat access", "success");
+    } catch (err) {
+      notify(`Chat access update failed: ${errorCode(err)}`, "error");
     } finally {
       setBusyAction(null);
     }
@@ -222,7 +280,7 @@ export function UsersTab({ notify, onChanged }: UsersTabProps) {
           {(
             [
               ["all", "All"],
-              ["streamers", "Streamers"],
+              ["streamers", "Staff & Streamers"],
               ["kick", "Kick Linked"],
               ["verified", "Verified Email"],
               ["sessions", "Active Session"],
@@ -329,15 +387,37 @@ export function UsersTab({ notify, onChanged }: UsersTabProps) {
                             <div>
                               <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                                 <strong>{primary}</strong>
-                                {u.role === "admin" && (
-                                  <span className="kadm-badge kadm-badge--warn">Admin</span>
-                                )}
-                                {u.role === "streamer" && (
-                                  <span className="kadm-badge kadm-badge--info">Streamer</span>
-                                )}
+                                {u.role && u.role !== "player" && (() => {
+                                  const roleMeta = rolesBySlug.get(u.role);
+                                  const roleLabel = roleMeta?.name || u.role;
+                                  if (u.role === "admin") {
+                                    return <span className="kadm-badge kadm-badge--warn">{roleLabel}</span>;
+                                  }
+                                  const customColor = roleMeta?.color;
+                                  return (
+                                    <span
+                                      className="kadm-badge kadm-badge--info"
+                                      style={
+                                        customColor
+                                          ? {
+                                              color: customColor,
+                                              border: `1px solid ${customColor}44`,
+                                              background: `${customColor}1a`,
+                                            }
+                                          : undefined
+                                      }
+                                    >
+                                      {roleLabel}
+                                    </span>
+                                  );
+                                })()}
                               </div>
                               <div className="kadm-subtext">
                                 {u.kick_user_id ? `Kick #${u.kick_user_id}` : "Email-only account"}
+                                {u.partner_username ? ` · Partner: ${u.partner_username}` : ""}
+                                {(u.wagered_cents || 0) > 0
+                                  ? ` ($${((u.wagered_cents || 0) / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })})`
+                                  : ""}
                               </div>
                             </div>
                           </div>
@@ -463,36 +543,144 @@ export function UsersTab({ notify, onChanged }: UsersTabProps) {
                     <strong>
                       <IconShield size={14} /> Access Role
                     </strong>
+                    {isAdmin && onManageRoles && (
+                      <button
+                        type="button"
+                        className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                        onClick={onManageRoles}
+                      >
+                        Manage Roles
+                      </button>
+                    )}
                   </div>
-                  <div className="kadm-seg" role="radiogroup" aria-label="Account role">
-                    {(
-                      [
-                        ["player", "Player"],
-                        ["streamer", "Streamer"],
-                        ["admin", "Admin"],
-                      ] as const
-                    ).map(([roleKey, roleLabel]) => {
-                      const active = (detail.user.role || "player") === roleKey;
+                  <div
+                    className="kadm-seg"
+                    role="radiogroup"
+                    aria-label="Account role"
+                    style={{ flexWrap: "wrap" }}
+                  >
+                    {(roles.length > 0
+                      ? roles
+                      : [
+                          { slug: "player", name: "Player", description: "", badge: "", color: "", permissions: [], isSystem: true, isLocked: true, sortOrder: 0 },
+                          { slug: "streamer", name: "Streamer", description: "", badge: "STREAMER", color: "#53FC18", permissions: ["raffles"], isSystem: true, isLocked: false, sortOrder: 10 },
+                          { slug: "admin", name: "Admin", description: "", badge: "HOST", color: "#F59E0B", permissions: [], isSystem: true, isLocked: true, sortOrder: 999 },
+                        ]
+                    ).map((roleDef) => {
+                      const active = (detail.user.role || "player") === roleDef.slug;
                       return (
                         <button
-                          key={roleKey}
+                          key={roleDef.slug}
                           type="button"
                           role="radio"
                           aria-checked={active}
-                          disabled={busyAction === "role"}
+                          disabled={!isAdmin || busyAction === "role"}
                           className={`kadm-seg__btn${active ? " is-active" : ""}`}
                           onClick={() => {
-                            if (!active) void handleRoleChange(detail.user.id, roleKey);
+                            if (isAdmin && !active) {
+                              void handleRoleChange(detail.user.id, roleDef.slug);
+                            }
                           }}
                         >
-                          {roleLabel}
+                          {roleDef.name}
                         </button>
                       );
                     })}
                   </div>
-                  <p className="kadm-subtext" style={{ marginTop: 6 }}>
-                    Streamers can create, edit, spin, eliminate, and reroll raffles via the Raffle Overlay without full Admin access.
-                  </p>
+                  {(() => {
+                    const activeRole = rolesBySlug.get(detail.user.role || "player");
+                    return (
+                      <>
+                        {activeRole?.description && (
+                          <p className="kadm-subtext" style={{ marginTop: 6 }}>
+                            {activeRole.description}
+                          </p>
+                        )}
+                        {activeRole && activeRole.permissions.length > 0 && activeRole.slug !== "admin" && (
+                          <div className="kadm-meta-pills" style={{ marginTop: 6 }}>
+                            {activeRole.permissions.map((perm) => (
+                              <span key={perm} className="kadm-meta-pill">
+                                {perm}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {!isAdmin && (
+                          <p className="kadm-subtext" style={{ marginTop: 6 }}>
+                            Only full administrators can change account roles.
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+
+                {/* Followers Chat Access */}
+                <div className="kadm-subpanel">
+                  <div className="kadm-subpanel__head">
+                    <strong>
+                      <IconShield size={14} /> Followers Chat Access
+                    </strong>
+                    {(detail.user.wagered_cents || 0) > 0 && (
+                      <span className="kadm-badge kadm-badge--live">
+                        $
+                        {((detail.user.wagered_cents || 0) / 100).toLocaleString("en-US", {
+                          maximumFractionDigits: 2,
+                        })}{" "}
+                        wagered
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+                    <input
+                      type="text"
+                      className="kadm-input kadm-input--compact"
+                      placeholder="Partner username (e.g. player_500)"
+                      value={partnerDraft}
+                      disabled={busyAction === "chat"}
+                      onChange={(e) => setPartnerDraft(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                      disabled={busyAction === "chat"}
+                      onClick={() =>
+                        void handleChatAccessUpdate(detail.user.id, {
+                          partner_username: partnerDraft,
+                        })
+                      }
+                    >
+                      Save
+                    </button>
+                  </div>
+                  <div style={{ display: "grid", gap: 8 }}>
+                    <label className="kadm-switch-label">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(detail.user.chat_allowed)}
+                        disabled={busyAction === "chat"}
+                        onChange={(e) =>
+                          void handleChatAccessUpdate(detail.user.id, {
+                            chat_allowed: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>Manual chat access (bypass wager check)</span>
+                    </label>
+                    <label className="kadm-switch-label">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(detail.user.chat_muted)}
+                        disabled={busyAction === "chat"}
+                        onChange={(e) =>
+                          void handleChatAccessUpdate(detail.user.id, {
+                            chat_muted: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>Mute in Followers Chat</span>
+                    </label>
+                  </div>
                 </div>
 
                 {/* Active Sessions */}
@@ -560,44 +748,46 @@ export function UsersTab({ notify, onChanged }: UsersTabProps) {
                 </div>
 
                 {/* Danger Zone */}
-                <div className="kadm-danger-box">
-                  <div>
-                    <strong>Delete Account</strong>
-                    <span className="kadm-field__hint">
-                      Removes sessions, verification codes, and account record.
-                    </span>
-                  </div>
-                  <div className="kadm-row-actions">
-                    {confirmDelete ? (
-                      <>
+                {isAdmin && (
+                  <div className="kadm-danger-box">
+                    <div>
+                      <strong>Delete Account</strong>
+                      <span className="kadm-field__hint">
+                        Removes sessions, verification codes, and account record.
+                      </span>
+                    </div>
+                    <div className="kadm-row-actions">
+                      {confirmDelete ? (
+                        <>
+                          <button
+                            type="button"
+                            className="kadm-btn kadm-btn--danger kadm-btn--xs"
+                            disabled={busyAction === "delete"}
+                            onClick={() => void handleDeleteUser(detail.user.id)}
+                          >
+                            {busyAction === "delete" ? "Deleting…" : "Confirm"}
+                          </button>
+                          <button
+                            type="button"
+                            className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                            onClick={() => setConfirmDelete(false)}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
                         <button
                           type="button"
                           className="kadm-btn kadm-btn--danger kadm-btn--xs"
-                          disabled={busyAction === "delete"}
-                          onClick={() => void handleDeleteUser(detail.user.id)}
+                          onClick={() => setConfirmDelete(true)}
                         >
-                          {busyAction === "delete" ? "Deleting…" : "Confirm"}
+                          <IconTrash size={13} />
+                          <span>Delete</span>
                         </button>
-                        <button
-                          type="button"
-                          className="kadm-btn kadm-btn--ghost kadm-btn--xs"
-                          onClick={() => setConfirmDelete(false)}
-                        >
-                          Cancel
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        className="kadm-btn kadm-btn--danger kadm-btn--xs"
-                        onClick={() => setConfirmDelete(true)}
-                      >
-                        <IconTrash size={13} />
-                        <span>Delete</span>
-                      </button>
-                    )}
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             ) : null}
           </aside>

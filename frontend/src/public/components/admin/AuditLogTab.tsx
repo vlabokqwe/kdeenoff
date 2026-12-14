@@ -12,7 +12,16 @@ import {
   type ToastKind,
 } from "./adminTypes";
 
-type AuditDomain = "all" | "leaderboards" | "players" | "raffles" | "users" | "site";
+type AuditDomain =
+  | "all"
+  | "leaderboards"
+  | "players"
+  | "raffles"
+  | "news"
+  | "chat"
+  | "users"
+  | "roles"
+  | "site";
 
 interface AuditLogTabProps {
   notify: (text: string, kind?: ToastKind) => void;
@@ -79,7 +88,10 @@ export function AuditLogTab({ notify }: AuditLogTabProps) {
               ["leaderboards", "Races & Spots"],
               ["players", "Players"],
               ["raffles", "Raffles"],
+              ["news", "News"],
+              ["chat", "Chat"],
               ["users", "Users"],
+              ["roles", "Roles"],
               ["site", "Site"],
             ] as const
           ).map(([key, label]) => (

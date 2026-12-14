@@ -154,8 +154,13 @@ export function AuthDialog() {
         partnerUsername?: string;
         raffleBan?: Account["raffleBan"];
         role?: UserRole;
+        roleName?: string;
+        roleBadge?: string;
+        roleColor?: string;
         isAdmin?: boolean;
         isStreamer?: boolean;
+        canOpenAdmin?: boolean;
+        permissions?: Account["permissions"];
       }>("/api/account/email/confirm", {
         code: codeInput,
       });
@@ -170,8 +175,13 @@ export function AuthDialog() {
         partnerUsername: String(body.partnerUsername ?? cur?.partnerUsername ?? "").trim(),
         raffleBan: body.raffleBan !== undefined ? body.raffleBan : (cur?.raffleBan ?? null),
         role: body.role ?? cur?.role,
+        roleName: body.roleName ?? cur?.roleName,
+        roleBadge: body.roleBadge ?? cur?.roleBadge,
+        roleColor: body.roleColor ?? cur?.roleColor,
         isAdmin: Boolean(body.isAdmin ?? cur?.isAdmin),
         isStreamer: Boolean(body.isStreamer ?? cur?.isStreamer),
+        canOpenAdmin: Boolean(body.canOpenAdmin ?? cur?.canOpenAdmin),
+        permissions: body.permissions ?? cur?.permissions,
       });
       setConfirmedEmail(resolvedEmail);
       setStep("done");
