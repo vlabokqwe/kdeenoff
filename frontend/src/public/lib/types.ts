@@ -4,7 +4,7 @@ export type AdminPermission =
   | "overview"
   | "leaderboards"
   | "raffles"
-  | "news"
+  | "blog"
   | "chat_moderate"
   | "chat_studio"
   | "users"
@@ -15,7 +15,7 @@ export const ALL_ADMIN_PERMISSIONS: readonly AdminPermission[] = [
   "overview",
   "leaderboards",
   "raffles",
-  "news",
+  "blog",
   "chat_moderate",
   "chat_studio",
   "users",
@@ -222,20 +222,29 @@ export interface KickMessage {
   sender?: { username?: string; identity?: { color?: string } };
 }
 
-export type NewsCardTheme = "indigo" | "coral" | "sky" | "moss" | "amber" | "dark";
+export type BlogCardTheme = "indigo" | "coral" | "sky" | "moss" | "amber" | "dark";
 
-export interface NewsPageSettings {
+export interface BlogPageSettings {
   title: string;
   accent: string;
   subtitle: string;
   columns: 1 | 2 | 3;
 }
 
-export interface NewsItem {
+export interface BlogReferralLinks {
+  promoCode: string;
+  partnerName: string;
+  partnerUrl: string;
+  empiredropUrl: string;
+  kickUrl: string;
+  telegramUrl: string;
+}
+
+export interface BlogItem {
   id: number;
   title: string;
   badge: string;
-  card_theme: NewsCardTheme;
+  card_theme: BlogCardTheme;
   media_poster: string;
   media_video: string;
   footnote: string;
@@ -249,9 +258,7 @@ export interface NewsItem {
   updated_at: number;
 }
 
-export type FollowersChatSource = "site" | "discord";
-
-export type FollowersChatEligibilityReason =
+  export type GambleChatEligibilityReason =
   | "eligible"
   | "admin"
   | "manual_allow"
@@ -261,38 +268,34 @@ export type FollowersChatEligibilityReason =
   | "chat_locked"
   | "muted";
 
-export interface FollowersChatMessage {
+export interface GambleChatMessage {
   id: number;
-  source: FollowersChatSource;
   author_name: string;
   author_avatar: string;
   author_color: string;
   author_badge: string;
-  discord_tag: string;
   content: string;
   pinned: number;
   created_at: number;
 }
 
-export interface FollowersChatEligibility {
+export interface GambleChatEligibility {
   canWrite: boolean;
-  reason: FollowersChatEligibilityReason;
+  reason: GambleChatEligibilityReason;
   minWageredCents: number;
   userWageredCents: number;
   partnerUsername: string;
   promoCode: string;
 }
 
-export interface FollowersChatSettings {
-  discordLabel: string;
-  discordUrl: string;
+export interface GambleChatSettings {
   locked: boolean;
   minWageredCents: number;
 }
 
-export interface FollowersChatResponse {
-  messages: FollowersChatMessage[];
-  pinnedMessage: FollowersChatMessage | null;
-  eligibility: FollowersChatEligibility;
-  settings: FollowersChatSettings;
+export interface GambleChatResponse {
+  messages: GambleChatMessage[];
+  pinnedMessage: GambleChatMessage | null;
+  eligibility: GambleChatEligibility;
+  settings: GambleChatSettings;
 }

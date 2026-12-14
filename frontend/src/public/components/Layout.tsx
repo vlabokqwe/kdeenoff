@@ -23,7 +23,7 @@ import {
 import { useSession } from "../state/session";
 import { useUi } from "../state/ui";
 import { Drawer } from "./Drawer";
-import { DiscordMark, FollowersChatPanel } from "./FollowersChatPanel";
+import { GambleChatIcon, GambleChatPanel } from "./GambleChatPanel";
 import { Footer } from "./Footer";
 import { LoadingScreen } from "./LoadingScreen";
 import { AuthDialog } from "./AuthDialog";
@@ -369,16 +369,6 @@ function HomeGround() {
 /* ───────────── Kick chat column ───────────── */
 
 const CHAT_POLL_MS = 12_000;
-const CHAT_MODE_KEY = "kdeenoff-chat-mode";
-type ChatMode = "kick" | "followers";
-
-function storedChatMode(): ChatMode {
-  try {
-    return localStorage.getItem(CHAT_MODE_KEY) === "followers" ? "followers" : "kick";
-  } catch {
-    return "kick";
-  }
-}
 
 const CHAT_SKEL_ROWS = [
   { nameW: "62px", msgW: "72%" },
@@ -391,26 +381,29 @@ const CHAT_SKEL_ROWS = [
 ] as const;
 
 function KickChat({ channel }: { channel: string }) {
-  const { chatOpen, setChat } = useUi();
+  const { chatOpen, setChat, chatMode, setChatMode } = useUi();
   const { account, accountRev } = useSession();
   const chatEntered = useEntranceReady();
   const logRef = useRef<HTMLDivElement | null>(null);
-  const [chatMode, setChatMode] = useState<ChatMode>(storedChatMode);
-  const [followersUnread, setFollowersUnread] = useState(false);
+  const [gambleUnread, setGambleUnread] = useState(false);
   const [messages, setMessages] = useState<KickMessage[]>([]);
   const [chatAvatars, setChatAvatars] = useState<Record<string, string>>({});
   const [initialLoading, setInitialLoading] = useState<boolean>(Boolean(channel));
   const [statusText, setStatusText] = useState<string>("");
 
-  const switchMode = useCallback((next: ChatMode) => {
-    setChatMode(next);
-    if (next === "followers") setFollowersUnread(false);
-    try {
-      localStorage.setItem(CHAT_MODE_KEY, next);
-    } catch {
-      /* ignore */
-    }
-  }, []);
+      const switchMode = useCallback(
+        (next: "kick" | "gamble") => {
+          setChatMode(next);
+          if (next === "gamble") setGambleUnread(false);
+        },
+        [setChatMode],
+      );
+
+      useEffect(() => {
+        if (chatMode === "gamble") {
+          setGambleUnread(false);
+        }
+    }, [chatMode]);
 
   const seenRef = useRef<Set<string | number>>(new Set());
   const msgBatchIdxRef = useRef<Map<string | number, number>>(new Map());
@@ -622,15 +615,15 @@ function KickChat({ channel }: { channel: string }) {
             <button
               type="button"
               role="tab"
-              aria-selected={chatMode === "followers"}
-              aria-controls="followers-chat-panel"
-              className={`kick-chat__tab${chatMode === "followers" ? " is-active" : ""}`}
+              aria-selected={chatMode === "gamble"}
+              aria-controls="gamble-chat-panel"
+              className={`kick-chat__tab${chatMode === "gamble" ? " is-active" : ""}`}
               tabIndex={chatOpen ? 0 : -1}
-              onClick={() => switchMode("followers")}
+              onClick={() => switchMode("gamble")}
             >
-              <DiscordMark size={13} />
-              <span>Followers</span>
-              {followersUnread && chatMode !== "followers" && (
+              <GambleChatIcon size={13} />
+              <span>Gamble Chat</span>
+              {gambleUnread && chatMode !== "gamble" && (
                 <span className="kick-chat__dot" aria-label="New messages" />
               )}
             </button>
@@ -640,7 +633,7 @@ function KickChat({ channel }: { channel: string }) {
             className="kick-chat__hide"
             data-kick-chat-toggle
             aria-expanded={chatOpen}
-            aria-controls={chatMode === "kick" ? "kick-chat-log" : "followers-chat-panel"}
+            aria-controls={chatMode === "kick" ? "kick-chat-log" : "gamble-chat-panel"}
             aria-label="Hide chat"
             tabIndex={chatOpen ? 0 : -1}
             onClick={() => setChat(!chatOpen)}
@@ -713,10 +706,10 @@ function KickChat({ channel }: { channel: string }) {
             })
           )}
         </div>
-        <FollowersChatPanel
-          active={chatMode === "followers"}
+        <GambleChatPanel
+          active={chatMode === "gamble"}
           chatOpen={chatOpen}
-          onUnreadChange={setFollowersUnread}
+          onUnreadChange={setGambleUnread}
         />
       </aside>
       <button

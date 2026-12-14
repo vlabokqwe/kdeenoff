@@ -9,7 +9,7 @@ import {
   IconChat,
   IconClose,
   IconMoon,
-  IconNews,
+  IconBlog,
   IconOverview,
   IconRefresh,
   IconShield,
@@ -20,9 +20,9 @@ import {
   IconUsers,
 } from "./AdminIcons";
 import { AuditLogTab } from "./AuditLogTab";
-import { FollowersChatTab } from "./FollowersChatTab";
+import { GambleChatTab } from "./GambleChatTab";
 import { LeaderboardsTab } from "./LeaderboardsTab";
-import { NewsTab } from "./NewsTab";
+import { BlogTab } from "./BlogTab";
 import { OverviewTab } from "./OverviewTab";
 import { RafflesTab } from "./RafflesTab";
 import { RolesTab } from "./RolesTab";
@@ -43,13 +43,13 @@ const TAB_META: Record<AdminTab, { title: string; subtitle: string }> = {
     title: "Stream Raffles & Winner Studio",
     subtitle: "Launch giveaways, inspect Kick entrants, and draw cryptographic winners",
   },
-  news: {
-    title: "Channel News Studio",
-    subtitle: "Publish visual cards, highlighted inline text links, and page layout for /news/",
+  blog: {
+    title: "Channel Blog Studio",
+    subtitle: "Publish visual cards, highlighted inline text links, and page layout for /blog/",
   },
   chat: {
-    title: "Followers Chat & Discord Bridge",
-    subtitle: "Send Discord/Site messages, manage personas, and configure wager-gate rules",
+    title: "Gamble Chat Studio",
+    subtitle: "Manage Gamble Chat messages, personas, moderation, and wager-gate rules",
   },
   users: {
     title: "Community Accounts",
@@ -342,11 +342,11 @@ export default function AdminDashboardModal() {
 
             <button
               type="button"
-              className={`kadm-nav__item${adminTab === "news" ? " is-active" : ""}`}
-              onClick={() => handleNavigateTab("news")}
+              className={`kadm-nav__item${adminTab === "blog" ? " is-active" : ""}`}
+              onClick={() => handleNavigateTab("blog")}
             >
-              <IconNews size={17} />
-              <span>Channel News</span>
+              <IconBlog size={17} />
+              <span>Channel Blog</span>
             </button>
 
             <button
@@ -355,7 +355,7 @@ export default function AdminDashboardModal() {
               onClick={() => handleNavigateTab("chat")}
             >
               <IconChat size={17} />
-              <span>Followers Chat</span>
+              <span>Gamble Chat</span>
             </button>
 
             <button
@@ -523,8 +523,8 @@ export default function AdminDashboardModal() {
                 />
               )}
 
-              {adminTab === "news" && (
-                <NewsTab
+              {adminTab === "blog" && (
+                <BlogTab
                   notify={notify}
                   onChanged={handleDataChanged}
                   onOpenPublicPath={handleOpenPublicPath}
@@ -532,7 +532,7 @@ export default function AdminDashboardModal() {
               )}
 
               {adminTab === "chat" && (
-                <FollowersChatTab notify={notify} onChanged={handleDataChanged} />
+                <GambleChatTab notify={notify} onChanged={handleDataChanged} />
               )}
 
               {adminTab === "users" && (

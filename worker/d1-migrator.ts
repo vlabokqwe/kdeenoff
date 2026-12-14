@@ -21,6 +21,8 @@ import m0020 from "../migrations/0020_leaderboard_theme_and_home_cards.sql";
 import m0021 from "../migrations/0021_news_and_followers_chat.sql";
 import m0022 from "../migrations/0022_news_inline_links_and_media.sql";
 import m0023 from "../migrations/0023_custom_roles_and_permissions.sql";
+import m0024 from "../migrations/0024_rename_news_to_blog.sql";
+import m0025 from "../migrations/0025_rename_followers_chat_to_gamble_chat.sql";
 import type { CfD1Database } from "./d1-database";
 
 const D1_MIGRATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS d1_migrations(
@@ -53,6 +55,8 @@ const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0021_news_and_followers_chat.sql", sql: m0021 },
   { name: "0022_news_inline_links_and_media.sql", sql: m0022 },
   { name: "0023_custom_roles_and_permissions.sql", sql: m0023 },
+  { name: "0024_rename_news_to_blog.sql", sql: m0024 },
+  { name: "0025_rename_followers_chat_to_gamble_chat.sql", sql: m0025 },
 ];
 
 /**

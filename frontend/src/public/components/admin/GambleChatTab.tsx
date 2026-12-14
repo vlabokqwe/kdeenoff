@@ -5,7 +5,6 @@ import { hasAdminPermission } from "../../lib/types";
 import { useSession } from "../../state/session";
 import {
   IconCheck,
-  IconDiscord,
   IconEdit,
   IconPlus,
   IconRefresh,
@@ -23,7 +22,7 @@ import {
   type ToastKind,
 } from "./adminTypes";
 
-interface FollowersChatTabProps {
+interface GambleChatTabProps {
   notify: (text: string, kind?: ToastKind) => void;
   onChanged: () => void;
 }
@@ -33,9 +32,9 @@ interface LeaderboardPlayerOption {
   wagered_cents: number;
 }
 
-type FeedFilter = "all" | "discord" | "site" | "real" | "simulated";
+type FeedFilter = "all" | "real" | "simulated";
 
-export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
+export function GambleChatTab({ notify, onChanged }: GambleChatTabProps) {
   const { account } = useSession();
   const canStudio = hasAdminPermission(account, "chat_studio");
   const canModerate = hasAdminPermission(account, "chat_moderate") || canStudio;
@@ -53,12 +52,10 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
   const [editingOrigTimeIso, setEditingOrigTimeIso] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // Compose as Site Follower or Discord Member
-  const [source, setSource] = useState<"discord" | "site">("discord");
-  const [authorName, setAuthorName] = useState("slot_wizard");
+  // Compose as Player / Persona
+  const [authorName, setAuthorName] = useState("lucky_seven");
   const [authorBadge, setAuthorBadge] = useState("VIP");
-  const [authorColor, setAuthorColor] = useState("#5865F2");
-  const [discordTag, setDiscordTag] = useState("slot_wizard#0420");
+  const [authorColor, setAuthorColor] = useState("#22C55E");
   const [authorAvatar, setAuthorAvatar] = useState("");
   const [content, setContent] = useState("");
   const [sendTime, setSendTime] = useState("");
@@ -66,10 +63,8 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
   const [sending, setSending] = useState(false);
   const [savingPersona, setSavingPersona] = useState(false);
 
-  // Bridge & Wager Gate Settings
+  // Wager Gate & Chat Settings
   const [minWagerDollars, setMinWagerDollars] = useState("0.01");
-  const [discordLabel, setDiscordLabel] = useState("#followers-chat");
-  const [discordUrl, setDiscordUrl] = useState("");
   const [locked, setLocked] = useState(false);
   const [autoSimEnabled, setAutoSimEnabled] = useState(false);
   const [autoSimIntervalSec, setAutoSimIntervalSec] = useState("90");
@@ -90,14 +85,12 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
       setLbPlayers(Array.isArray(res.leaderboardPlayers) ? res.leaderboardPlayers : []);
       if (res.settings) {
         setMinWagerDollars((res.settings.minWageredCents / 100).toFixed(2));
-        setDiscordLabel(res.settings.discordLabel || "#followers-chat");
-        setDiscordUrl(res.settings.discordUrl || "");
         setLocked(Boolean(res.settings.locked));
         setAutoSimEnabled(Boolean(res.settings.autoSimEnabled));
         setAutoSimIntervalSec(String(res.settings.autoSimIntervalSec || 90));
       }
     } catch (err) {
-      notify(`Failed to load followers chat: ${errorCode(err)}`, "error");
+      notify(`Failed to load Gamble Chat: ${errorCode(err)}`, "error");
     } finally {
       setLoading(false);
     }
@@ -108,20 +101,16 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
   }, [load]);
 
   const applyPersona = (p: AdminChatPersona) => {
-    setSource(p.source);
     setAuthorName(p.name);
     setAuthorBadge(p.badge || "");
-    setAuthorColor(p.color || (p.source === "discord" ? "#5865F2" : "#22C55E"));
-    setDiscordTag(p.discord_tag || p.name);
+    setAuthorColor(p.color || "#22C55E");
     setAuthorAvatar(p.raw_avatar_url || "");
   };
 
   const applyLeaderboardPlayer = (username: string) => {
-    setSource("site");
     setAuthorName(username);
     setAuthorBadge("");
     setAuthorColor("#22C55E");
-    setDiscordTag("");
     setAuthorAvatar("");
   };
 
@@ -145,12 +134,10 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
       await adminApi("/api/admin/chat/send", {
         method: "POST",
         body: {
-          source,
           author_name: authorName.trim(),
           author_badge: authorBadge,
           author_color: authorColor.trim(),
           author_avatar: authorAvatar.trim(),
-          discord_tag: source === "discord" ? (discordTag.trim() || authorName.trim()) : "",
           content: content.trim(),
           pinned: pinMsg,
           ...(createdAt !== undefined ? { created_at: createdAt } : {}),
@@ -161,7 +148,7 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
       setPinMsg(false);
       await load();
       onChanged();
-      notify(`Sent ${source === "discord" ? "Discord" : "Site"} follower message`, "success");
+      notify("Sent Gamble Chat message", "success");
     } catch (err) {
       notify(`Send failed: ${errorCode(err)}`, "error");
     } finally {
@@ -184,12 +171,10 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
       await adminApi("/api/admin/chat/personas", {
         method: "POST",
         body: {
-          source,
           name: authorName.trim(),
           badge: authorBadge,
           color: authorColor.trim(),
           avatar_url: authorAvatar.trim(),
-          discord_tag: source === "discord" ? (discordTag.trim() || authorName.trim()) : "",
         },
       });
       await load();
@@ -326,8 +311,6 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
         method: "PUT",
         body: {
           minWageredCents: Math.round(dollars * 100),
-          discordLabel: discordLabel.trim() || "#followers-chat",
-          discordUrl: discordUrl.trim(),
           locked,
           autoSimEnabled,
           autoSimIntervalSec: Math.max(15, Math.min(3600, Number(autoSimIntervalSec) || 90)),
@@ -335,7 +318,7 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
       });
       await load();
       onChanged();
-      notify("Followers chat settings saved", "success");
+      notify("Gamble Chat settings saved", "success");
     } catch (err) {
       notify(`Save failed: ${errorCode(err)}`, "error");
     } finally {
@@ -345,8 +328,6 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
 
   const filteredMessages = useMemo(() => {
     return messages.filter((m) => {
-      if (filter === "discord") return m.source === "discord";
-      if (filter === "site") return m.source === "site";
       if (filter === "real") return !m.is_simulated;
       if (filter === "simulated") return Boolean(m.is_simulated);
       return true;
@@ -358,12 +339,12 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
       <div className="kadm-toolbar">
         <div>
           <h2 className="kadm-section-title">
-            {canStudio ? "Followers Chat & Discord Bridge Studio" : "Followers Chat Moderation"}
+            {canStudio ? "Gamble Chat Studio" : "Gamble Chat Moderation"}
           </h2>
           <p className="kadm-muted">
             {canStudio
-              ? "Post as Discord or Site followers, edit or moderate messages, and configure wager-gate rules."
-              : "Edit, pin/unpin, and delete messages in the shared Followers Chat feed."}
+              ? "Post as personas or leaderboard contenders, edit or moderate messages, and configure wager-gate rules."
+              : "Edit, pin/unpin, and delete messages in the Gamble Chat feed."}
           </p>
         </div>
         <div className="kadm-toolbar__actions">
@@ -382,35 +363,12 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
         className="kadm-chat-studio"
         style={!canStudio ? { gridTemplateColumns: "1fr" } : undefined}
       >
-        {/* Left: Bridge Composer + Settings */}
+        {/* Left: Composer + Settings */}
         {canStudio && (
         <div className="kadm-stack">
           <form className="kadm-card kadm-panel" onSubmit={(e) => void handleSend(e)}>
             <div className="kadm-panel__head">
-              <h3 className="kadm-panel__title">Send as Follower / Discord Bridge</h3>
-              <div className="kadm-seg" role="radiogroup" aria-label="Message origin">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={source === "discord"}
-                  className={`kadm-seg__btn${source === "discord" ? " is-active" : ""}`}
-                  onClick={() => {
-                    setSource("discord");
-                    if (!discordTag) setDiscordTag(authorName);
-                  }}
-                >
-                  Discord
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={source === "site"}
-                  className={`kadm-seg__btn${source === "site" ? " is-active" : ""}`}
-                  onClick={() => setSource("site")}
-                >
-                  Site Follower
-                </button>
-              </div>
+              <h3 className="kadm-panel__title">Send as Player / Persona</h3>
             </div>
 
             {personas.length > 0 && (
@@ -424,7 +382,6 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
                         className="kadm-persona-chip__pick"
                         onClick={() => applyPersona(p)}
                       >
-                        {p.source === "discord" && <IconDiscord size={12} />}
                         <span style={p.color ? { color: p.color } : undefined}>{p.name}</span>
                       </button>
                       <button
@@ -498,44 +455,30 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
                 <div style={{ display: "flex", gap: 8 }}>
                   <input
                     type="color"
-                    value={/^#[0-9a-fA-F]{6}$/.test(authorColor) ? authorColor : "#5865F2"}
+                    value={/^#[0-9a-fA-F]{6}$/.test(authorColor) ? authorColor : "#22C55E"}
                     onChange={(e) => setAuthorColor(e.target.value)}
                     style={{ width: 42, height: 38, padding: 2, borderRadius: 8, border: "1px solid var(--field-line)", background: "var(--field-high)" }}
                   />
                   <input
                     type="text"
                     className="kadm-input"
-                    placeholder="#5865F2"
+                    placeholder="#22C55E"
                     value={authorColor}
                     onChange={(e) => setAuthorColor(e.target.value)}
                   />
                 </div>
               </label>
 
-              {source === "discord" ? (
-                <label className="kadm-field">
-                  <span className="kadm-field__label">Discord Tag</span>
-                  <input
-                    type="text"
-                    className="kadm-input"
-                    placeholder="username#0420"
-                    maxLength={48}
-                    value={discordTag}
-                    onChange={(e) => setDiscordTag(e.target.value)}
-                  />
-                </label>
-              ) : (
-                <label className="kadm-field">
-                  <span className="kadm-field__label">Avatar URL (Optional)</span>
-                  <input
-                    type="text"
-                    className="kadm-input"
-                    placeholder="Blank = KDeenOff avatar"
-                    value={authorAvatar}
-                    onChange={(e) => setAuthorAvatar(e.target.value)}
-                  />
-                </label>
-              )}
+              <label className="kadm-field">
+                <span className="kadm-field__label">Avatar URL (Optional)</span>
+                <input
+                  type="text"
+                  className="kadm-input"
+                  placeholder="Blank = KDeenOff avatar"
+                  value={authorAvatar}
+                  onChange={(e) => setAuthorAvatar(e.target.value)}
+                />
+              </label>
 
               <label className="kadm-field kadm-field--full">
                 <span className="kadm-field__label">Message</span>
@@ -543,7 +486,7 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
                   className="kadm-textarea"
                   rows={3}
                   maxLength={320}
-                  placeholder="Write message as this follower…"
+                  placeholder="Write message for Gamble Chat…"
                   value={content}
                   onChange={(e) => setContent(e.target.value)}
                   onKeyDown={(e) => {
@@ -634,10 +577,10 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
 
           <form className="kadm-card kadm-panel" onSubmit={(e) => void handleSaveSettings(e)}>
             <div className="kadm-panel__head">
-              <h3 className="kadm-panel__title">Bridge &amp; Wager Gate Settings</h3>
+              <h3 className="kadm-panel__title">Wager Gate &amp; Chat Settings</h3>
             </div>
             <div className="kadm-form-grid">
-              <label className="kadm-field">
+              <label className="kadm-field kadm-field--full">
                 <span className="kadm-field__label">Minimum Wagered ($)</span>
                 <input
                   type="number"
@@ -652,33 +595,11 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
                 </span>
               </label>
 
-              <label className="kadm-field">
-                <span className="kadm-field__label">Discord Channel Label</span>
-                <input
-                  type="text"
-                  className="kadm-input"
-                  maxLength={40}
-                  value={discordLabel}
-                  onChange={(e) => setDiscordLabel(e.target.value)}
-                />
-              </label>
-
-              <label className="kadm-field kadm-field--full">
-                <span className="kadm-field__label">Discord Invite URL (Optional)</span>
-                <input
-                  type="url"
-                  className="kadm-input"
-                  placeholder="https://discord.gg/..."
-                  value={discordUrl}
-                  onChange={(e) => setDiscordUrl(e.target.value)}
-                />
-              </label>
-
               <label className="kadm-switch-row kadm-field--full">
                 <div>
                   <strong>Read-Only Lock</strong>
                   <span className="kadm-field__hint">
-                    Pause public follower messages while keeping admins/streamers active.
+                    Pause public player messages while keeping admins/streamers active.
                   </span>
                 </div>
                 <input
@@ -690,9 +611,9 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
 
               <label className="kadm-switch-row kadm-field--full">
                 <div>
-                  <strong>Auto-Bridge Chatter Simulation</strong>
+                  <strong>Auto Chatter Simulation</strong>
                   <span className="kadm-field__hint">
-                    Periodically post ambient messages from saved Discord &amp; Site personas.
+                    Periodically post ambient messages from saved Gamble Chat personas.
                   </span>
                 </div>
                 <input
@@ -761,8 +682,6 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
             {(
               [
                 ["all", "All"],
-                ["discord", "Discord"],
-                ["site", "Site"],
                 ["real", "Real Users"],
                 ["simulated", "Simulated"],
               ] as const
@@ -805,13 +724,6 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
                               style={{ borderRadius: "50%", objectFit: "cover" }}
                             />
                           )}
-                          <span
-                            className={`kadm-badge ${
-                              msg.source === "discord" ? "kadm-badge--info" : "kadm-badge--live"
-                            }`}
-                          >
-                            {msg.source === "discord" ? "DISCORD" : "SITE"}
-                          </span>
                           {msg.author_badge && (
                             <span className="kadm-badge kadm-badge--warn">{msg.author_badge}</span>
                           )}

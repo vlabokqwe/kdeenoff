@@ -13,25 +13,32 @@ import { useImgReady, usePosterReady } from "../hooks/useMediaReady";
 import { usePageMeta } from "../hooks/usePageMeta";
 import { useNextFrameReveal } from "../hooks/useReveal";
 import { adminApi, getJson } from "../lib/api";
+import {
+  BlogRichText,
+  DEFAULT_BLOG_REFERRALS,
+  isInternalBlogUrl,
+  isSafeBlogTarget,
+  parseBlogAction,
+  resolveBlogReferralTarget,
+} from "../lib/blogFormat";
 import { reduceMotion } from "../lib/format";
 import {
-  isInternalNewsUrl,
-  isSafeNewsTarget,
-  NewsRichText,
-  parseNewsAction,
-} from "../lib/newsFormat";
-import { hasAdminPermission, type NewsItem, type NewsPageSettings } from "../lib/types";
+  hasAdminPermission,
+  type BlogItem,
+  type BlogPageSettings,
+  type BlogReferralLinks,
+} from "../lib/types";
 import { useSession } from "../state/session";
 import { useUi } from "../state/ui";
 
-const DEFAULT_SETTINGS: NewsPageSettings = {
+const DEFAULT_SETTINGS: BlogPageSettings = {
   title: "Channel",
-  accent: "news",
+  accent: "blog",
   subtitle: "",
   columns: 3,
 };
 
-function NewsCardMedia({ item }: { item: NewsItem }) {
+function BlogCardMedia({ item }: { item: BlogItem }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const posterImg = useImgReady(item.media_poster);
@@ -44,7 +51,7 @@ function NewsCardMedia({ item }: { item: NewsItem }) {
     const video = videoRef.current;
     if (!box || !video || !hasVideo) return;
 
-    const card = box.closest<HTMLElement>(".news-card");
+    const card = box.closest<HTMLElement>(".blog-card");
     if (!card) return;
 
     video.loop = false;
@@ -201,11 +208,11 @@ function NewsCardMedia({ item }: { item: NewsItem }) {
   }, [hasVideo, item.media_video]);
 
   return (
-    <div ref={boxRef} className="news-card__media">
+    <div ref={boxRef} className="blog-card__media">
       {!posterReady && <i className="skel-overlay skel-overlay--dark" aria-hidden="true" />}
       <img
         ref={posterImg.ref}
-        className={`news-card__img${!posterImg.ready ? " is-media-pending" : ""}`}
+        className={`blog-card__img${!posterImg.ready ? " is-media-pending" : ""}`}
         src={item.media_poster}
         alt=""
         width={640}
@@ -227,9 +234,9 @@ function NewsCardMedia({ item }: { item: NewsItem }) {
       )}
       {hasTitle && (
         <>
-          <div className="news-card__veil" aria-hidden="true" />
-          <div className="news-card__foot">
-            <h2 className="news-card__title">{item.title}</h2>
+          <div className="blog-card__veil" aria-hidden="true" />
+          <div className="blog-card__foot">
+            <h2 className="blog-card__title">{item.title}</h2>
           </div>
         </>
       )}
@@ -237,27 +244,34 @@ function NewsCardMedia({ item }: { item: NewsItem }) {
   );
 }
 
-function NewsCardWrapper({
+function BlogCardWrapper({
   item,
+  referrals,
   children,
 }: {
-  item: NewsItem;
+  item: BlogItem;
+  referrals: BlogReferralLinks;
   children: ReactNode;
 }) {
-  const { setChat, setDrawer, openAuthModal } = useUi();
-  const url = item.cta_url.trim();
-  const baseClass = "news-card";
-  if (!url || !isSafeNewsTarget(url)) {
+  const { setChat, setChatMode, setDrawer, openAuthModal } = useUi();
+  const rawUrl = item.cta_url.trim();
+  const resolvedRef = resolveBlogReferralTarget(rawUrl, referrals);
+  const url = resolvedRef || rawUrl;
+  const baseClass = "blog-card";
+  if (!rawUrl || !isSafeBlogTarget(rawUrl)) {
     return (
       <div className={baseClass} data-card-theme={item.card_theme}>
         {children}
       </div>
     );
   }
-  const action = parseNewsAction(url);
+  const action = parseBlogAction(url);
   if (action) {
     const runAction = () => {
-      if (action.kind === "chat") setChat(true);
+      if (action.kind === "chat") {
+        setChatMode("gamble");
+        setChat(true);
+      }
       else if (action.kind === "login") openAuthModal("login");
       else if (action.kind === "register") openAuthModal("register");
       else if (action.kind === "menu") setDrawer(true);
@@ -266,7 +280,7 @@ function NewsCardWrapper({
     return (
       <button
         type="button"
-        className={`${baseClass} news-card--action`}
+        className={`${baseClass} blog-card--action`}
         data-card-theme={item.card_theme}
         onClick={runAction}
       >
@@ -274,7 +288,7 @@ function NewsCardWrapper({
       </button>
     );
   }
-  if (isInternalNewsUrl(url)) {
+  if (isInternalBlogUrl(url)) {
     return (
       <Link className={baseClass} data-card-theme={item.card_theme} to={url}>
         {children}
@@ -294,13 +308,14 @@ function NewsCardWrapper({
   );
 }
 
-export function NewsPage() {
-  usePageMeta({ title: "News", pageClass: "site--news" });
+export function BlogPage() {
+  usePageMeta({ title: "Blog", pageClass: "site--blog" });
 
   const { account } = useSession();
   const { dataRev, bumpDataRev, openAdmin } = useUi();
-  const [items, setItems] = useState<NewsItem[] | null>(null);
-  const [settings, setSettings] = useState<NewsPageSettings>(DEFAULT_SETTINGS);
+  const [items, setItems] = useState<BlogItem[] | null>(null);
+  const [settings, setSettings] = useState<BlogPageSettings>(DEFAULT_SETTINGS);
+  const [referrals, setReferrals] = useState<BlogReferralLinks>(DEFAULT_BLOG_REFERRALS);
   const [error, setError] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
   const revealed = useNextFrameReveal(items ? items.length : 0);
@@ -308,12 +323,19 @@ export function NewsPage() {
   useEffect(() => {
     const ctrl = new AbortController();
     setError(false);
-    getJson<{ news?: NewsItem[]; settings?: Partial<NewsPageSettings> }>("/api/news", {
+    getJson<{
+      blog?: BlogItem[];
+      settings?: Partial<BlogPageSettings>;
+      referrals?: Partial<BlogReferralLinks>;
+    }>("/api/blog", {
       signal: ctrl.signal,
     })
       .then((res) => {
         if (ctrl.signal.aborted) return;
-        setItems(Array.isArray(res.news) ? res.news : []);
+        setItems(Array.isArray(res.blog) ? res.blog : []);
+        if (res.referrals && typeof res.referrals === "object") {
+          setReferrals({ ...DEFAULT_BLOG_REFERRALS, ...res.referrals });
+        }
         if (res.settings && typeof res.settings === "object") {
           const cols = Number(res.settings.columns);
           setSettings({
@@ -347,7 +369,7 @@ export function NewsPage() {
     setBusyId(moved.id);
     setItems(next);
     try {
-      await adminApi("/api/admin/news/reorder", {
+      await adminApi("/api/admin/blog/reorder", {
         method: "POST",
         body: { ids: next.map((c) => c.id) },
       });
@@ -359,10 +381,10 @@ export function NewsPage() {
     }
   };
 
-  const handleQuickHide = async (item: NewsItem) => {
+  const handleQuickHide = async (item: BlogItem) => {
     setBusyId(item.id);
     try {
-      await adminApi(`/api/admin/news/${item.id}`, {
+      await adminApi(`/api/admin/blog/${item.id}`, {
         method: "PATCH",
         body: { hidden: 1 },
       });
@@ -374,16 +396,16 @@ export function NewsPage() {
 
   const hasHeading = Boolean(settings.title.trim() || settings.accent.trim());
   const hasSubtitle = Boolean(settings.subtitle.trim());
-  const isAdmin = hasAdminPermission(account, "news");
+  const isAdmin = hasAdminPermission(account, "blog");
 
   return (
-    <section className="news-section" aria-labelledby={hasHeading ? "news-title" : undefined}>
+    <section className="blog-section" aria-labelledby={hasHeading ? "blog-title" : undefined}>
       <div className="container">
         {(hasHeading || hasSubtitle || isAdmin) && (
-          <header className="section-head news-head">
-            <div className="news-head__copy">
+          <header className="section-head blog-head">
+            <div className="blog-head__copy">
               {hasHeading && (
-                <h1 className="title" id="news-title">
+                <h1 className="title" id="blog-title">
                   {settings.title}
                   {settings.title && settings.accent ? " " : ""}
                   {settings.accent && <span className="accent">{settings.accent}</span>}
@@ -392,29 +414,29 @@ export function NewsPage() {
               {hasSubtitle && <p className="lead">{settings.subtitle}</p>}
             </div>
             {isAdmin && (
-              <div className="news-head__actions">
+              <div className="blog-head__actions">
                 <button
                   type="button"
-                  className="news-head__manage news-head__manage--primary"
-                  onClick={() => openAdmin({ tab: "news", newsFocus: { mode: "create" } })}
+                  className="blog-head__manage blog-head__manage--primary"
+                  onClick={() => openAdmin({ tab: "blog", blogFocus: { mode: "create" } })}
                 >
                   <IconPlus size={14} />
                   <span>New Card</span>
                 </button>
                 <button
                   type="button"
-                  className="news-head__manage"
-                  onClick={() => openAdmin({ tab: "news", newsFocus: { mode: "header" } })}
+                  className="blog-head__manage"
+                  onClick={() => openAdmin({ tab: "blog", blogFocus: { mode: "header" } })}
                 >
                   <IconSliders size={14} />
                   <span>Page Header</span>
                 </button>
                 <button
                   type="button"
-                  className="news-head__manage"
-                  onClick={() => openAdmin({ tab: "news" })}
+                  className="blog-head__manage"
+                  onClick={() => openAdmin({ tab: "blog" })}
                 >
-                  <span>News Studio</span>
+                  <span>Blog Studio</span>
                 </button>
               </div>
             )}
@@ -422,50 +444,50 @@ export function NewsPage() {
         )}
 
         {items === null ? (
-          <div className="news-grid" data-cols={settings.columns} aria-label="Loading news">
+          <div className="blog-grid" data-cols={settings.columns} aria-label="Loading blog">
             {[0, 1, 2].map((i) => (
-              <div key={i} className="news-entry" aria-hidden="true">
-                <div className="news-card news-card--skeleton skel" />
-                <div className="news-note news-note--skeleton">
-                  <span className="news-note__skel-line skel" />
-                  <span className="news-note__skel-line news-note__skel-line--short skel" />
+              <div key={i} className="blog-entry" aria-hidden="true">
+                <div className="blog-card blog-card--skeleton skel" />
+                <div className="blog-note blog-note--skeleton">
+                  <span className="blog-note__skel-line skel" />
+                  <span className="blog-note__skel-line blog-note__skel-line--short skel" />
                 </div>
               </div>
             ))}
           </div>
         ) : items.length === 0 ? (
-          <div className="news-empty">
+          <div className="blog-empty">
             <p>
               {error
-                ? "Could not load channel news right now. Please try again shortly."
-                : "No channel announcements yet. Check back soon."}
+                ? "Could not load channel blog right now. Please try again shortly."
+                : "No blog posts yet. Check back soon."}
             </p>
           </div>
         ) : (
           <div
-            className={`news-grid${revealed ? " is-revealed" : ""}`}
+            className={`blog-grid${revealed ? " is-revealed" : ""}`}
             data-cols={settings.columns}
           >
             {items.map((item, idx) => {
               const hasFootnote = Boolean(item.footnote.trim());
-              const hasLegacyCta = Boolean(item.cta_url.trim() && isSafeNewsTarget(item.cta_url));
+              const hasLegacyCta = Boolean(item.cta_url.trim() && isSafeBlogTarget(item.cta_url));
               const busy = busyId === item.id;
               return (
                 <article
                   key={item.id}
-                  className="news-entry"
+                  className="blog-entry"
                   style={{ "--reveal-i": idx } as CSSProperties}
                 >
-                  <div className="news-card-stage">
-                    <NewsCardWrapper item={item}>
-                      <NewsCardMedia item={item} />
-                    </NewsCardWrapper>
+                  <div className="blog-card-stage">
+                    <BlogCardWrapper item={item} referrals={referrals}>
+                      <BlogCardMedia item={item} />
+                    </BlogCardWrapper>
 
                     {isAdmin && (
-                      <div className="news-card-tools" aria-label="Admin quick actions">
+                      <div className="blog-card-tools" aria-label="Admin quick actions">
                         <button
                           type="button"
-                          className="news-card-tool"
+                          className="blog-card-tool"
                           title="Move card left"
                           disabled={busy || idx === 0}
                           onClick={() => void handleQuickMove(idx, -1)}
@@ -474,7 +496,7 @@ export function NewsPage() {
                         </button>
                         <button
                           type="button"
-                          className="news-card-tool"
+                          className="blog-card-tool"
                           title="Move card right"
                           disabled={busy || idx === items.length - 1}
                           onClick={() => void handleQuickMove(idx, 1)}
@@ -483,11 +505,11 @@ export function NewsPage() {
                         </button>
                         <button
                           type="button"
-                          className="news-card-tool news-card-tool--label"
-                          title="Edit card in News Studio"
+                          className="blog-card-tool blog-card-tool--label"
+                          title="Edit card in Blog Studio"
                           disabled={busy}
                           onClick={() =>
-                            openAdmin({ tab: "news", newsFocus: { mode: "edit", id: item.id } })
+                            openAdmin({ tab: "blog", blogFocus: { mode: "edit", id: item.id } })
                           }
                         >
                           <IconEdit size={13} />
@@ -495,8 +517,8 @@ export function NewsPage() {
                         </button>
                         <button
                           type="button"
-                          className="news-card-tool"
-                          title="Hide card from /news/"
+                          className="blog-card-tool"
+                          title="Hide card from /blog/"
                           disabled={busy}
                           onClick={() => void handleQuickHide(item)}
                         >
@@ -507,14 +529,15 @@ export function NewsPage() {
                   </div>
 
                   {(hasFootnote || hasLegacyCta) && (
-                    <div className="news-note">
-                      <p className="news-note__text">
-                        <NewsRichText
+                    <div className="blog-note">
+                      <div className="blog-note__rich">
+                        <BlogRichText
                           text={item.footnote}
                           fallbackCtaLabel={item.cta_label}
                           fallbackCtaUrl={item.cta_url}
+                          referrals={referrals}
                         />
-                      </p>
+                      </div>
                     </div>
                   )}
                 </article>

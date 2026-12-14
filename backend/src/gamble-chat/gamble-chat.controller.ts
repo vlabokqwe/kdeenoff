@@ -3,13 +3,13 @@ import type { Request, Response } from "express";
 import { AccessService } from "../access/access.service";
 import { verifyCsrf, verifySameOrigin } from "../common/csrf";
 import { forbidden, jsonResponse, methodNotAllowed, send } from "../common/http/response";
-import { FollowersChatService } from "./followers-chat.service";
+import { GambleChatService } from "./gamble-chat.service";
 
-@Controller("api/chat/followers")
-export class FollowersChatController {
+@Controller("api/chat/gamble")
+export class GambleChatController {
   constructor(
     private readonly access: AccessService,
-    private readonly chat: FollowersChatService,
+    private readonly chat: GambleChatService,
   ) {}
 
   @All()

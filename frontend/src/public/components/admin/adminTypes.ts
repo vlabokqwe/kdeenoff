@@ -211,20 +211,29 @@ export interface AdminUserDetail {
   sessions: AdminUserSession[];
 }
 
-export type NewsCardTheme = "indigo" | "coral" | "sky" | "moss" | "amber" | "dark";
+export type BlogCardTheme = "indigo" | "coral" | "sky" | "moss" | "amber" | "dark";
 
-export interface NewsPageSettings {
+export interface BlogPageSettings {
   title: string;
   accent: string;
   subtitle: string;
   columns: 1 | 2 | 3;
 }
 
-export interface AdminNewsItem {
+export interface BlogReferralLinks {
+  promoCode: string;
+  partnerName: string;
+  partnerUrl: string;
+  empiredropUrl: string;
+  kickUrl: string;
+  telegramUrl: string;
+}
+
+export interface AdminBlogItem {
   id: number;
   title: string;
   badge: string;
-  card_theme: NewsCardTheme;
+  card_theme: BlogCardTheme;
   media_poster: string;
   media_video: string;
   footnote: string;
@@ -240,14 +249,12 @@ export interface AdminNewsItem {
 
 export interface AdminChatMessage {
   id: number;
-  source: "site" | "discord";
   person_id: string | null;
   is_simulated: number;
   author_name: string;
   author_avatar: string;
   author_color: string;
   author_badge: string;
-  discord_tag: string;
   content: string;
   pinned: number;
   created_at: number;
@@ -255,21 +262,17 @@ export interface AdminChatMessage {
 
 export interface AdminChatPersona {
   id: number;
-  source: "site" | "discord";
   name: string;
   avatar_url: string;
   raw_avatar_url?: string;
   color: string;
   badge: string;
-  discord_tag: string;
   created_at: number;
 }
 
 export interface AdminChatSettings {
   promoCode: string;
   minWageredCents: number;
-  discordLabel: string;
-  discordUrl: string;
   locked: boolean;
   autoSimEnabled: boolean;
   autoSimIntervalSec: number;

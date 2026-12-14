@@ -283,7 +283,7 @@ export function Drawer() {
   let activeNav = "";
   if (path.startsWith("/raffles")) activeNav = "raffles";
   else if (path.startsWith("/bonuses")) activeNav = "bonus";
-  else if (path.startsWith("/news")) activeNav = "news";
+  else if (path.startsWith("/blog")) activeNav = "blog";
   else if (path.startsWith("/leaderboards")) activeNav = "leaderboards";
   else if (path.startsWith("/account")) activeNav = "kick";
   else if (path === "/") activeNav = homeSection;
@@ -537,9 +537,9 @@ export function Drawer() {
             }
           >
             <Link
-              to="/news/"
-              className={`drawer-link${activeNav === "news" ? " is-active" : ""}`}
-              data-nav-link="news"
+              to="/blog/"
+              className={`drawer-link${activeNav === "blog" ? " is-active" : ""}`}
+              data-nav-link="blog"
               style={
                 {
                   "--rail-i": 2 + (drawerBoards === null ? 2 : drawerBoards.length),
@@ -547,7 +547,7 @@ export function Drawer() {
               }
             >
               <img src="/img/icons/nav-star.webp" alt="" width={18} height={18} />
-              <span>News</span>
+              <span>Blog</span>
             </Link>
             <Link
               to="/#contacts"

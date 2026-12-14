@@ -331,6 +331,67 @@ export function IconBold(props: IconProps) {
   );
 }
 
+export function IconItalic(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <line x1={19} y1={4} x2={10} y2={4} />
+      <line x1={14} y1={20} x2={5} y2={20} />
+      <line x1={15} y1={4} x2={9} y2={20} />
+    </Svg>
+  );
+}
+
+export function IconHeading(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6 4v16" />
+      <path d="M18 4v16" />
+      <path d="M6 12h12" />
+    </Svg>
+  );
+}
+
+export function IconList(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <line x1={8} y1={6} x2={21} y2={6} />
+      <line x1={8} y1={12} x2={21} y2={12} />
+      <line x1={8} y1={18} x2={21} y2={18} />
+      <line x1={3} y1={6} x2={3.01} y2={6} />
+      <line x1={3} y1={12} x2={3.01} y2={12} />
+      <line x1={3} y1={18} x2={3.01} y2={18} />
+    </Svg>
+  );
+}
+
+export function IconQuote(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1 0 1 1 1z" />
+      <path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1 0 1 1 1z" />
+    </Svg>
+  );
+}
+
+export function IconHighlight(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m9 11-6 6v3h9l3-3" />
+      <path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" />
+    </Svg>
+  );
+}
+
+export function IconInfo(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx={12} cy={12} r={10} />
+      <path d="M12 16v-4" />
+      <path d="M12 8h.01" />
+    </Svg>
+  );
+}
+
 export function IconArrowUp(props: IconProps) {
   return (
     <Svg {...props}>
@@ -355,7 +416,7 @@ export function IconShield(props: IconProps) {
   );
 }
 
-export function IconNews(props: IconProps) {
+export function IconBlog(props: IconProps) {
   return (
     <Svg {...props}>
       <path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2" />
@@ -371,13 +432,5 @@ export function IconChat(props: IconProps) {
     <Svg {...props}>
       <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
     </Svg>
-  );
-}
-
-export function IconDiscord({ size = 16 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
-      <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
-    </svg>
   );
 }

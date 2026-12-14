@@ -1,9 +1,10 @@
 /**
- * Shared Followers & Discord Bridge Chat.
- *   GET  /api/chat/followers       -> latest messages + eligibility + bridge settings
- *   POST /api/chat/followers       -> send message as eligible follower
- *   DELETE /api/chat/followers/:id -> admin delete message
- *   /api/admin/chat/*              -> admin bridge studio (send as site/discord, personas, moderation, settings)
+ * Gamble Chat.
+ *   GET  /api/chat/gamble       -> latest messages + eligibility + settings
+ *   POST /api/chat/gamble       -> send message as eligible player
+ *   PATCH /api/chat/gamble/:id  -> staff edit / pin message
+ *   DELETE /api/chat/gamble/:id -> staff delete message
+ *   /api/admin/chat/*           -> admin studio (send as persona, personas, moderation, settings)
  */
 import { Injectable } from "@nestjs/common";
 import type { Request } from "express";
@@ -25,8 +26,6 @@ import { DatabaseService, type BoundStatement, type Row } from "../database/data
 import { buildLeaderboardAvatarUrl } from "../leaderboards/lb-avatar";
 import { SessionService } from "../session/session.service";
 
-export type ChatSource = "site" | "discord";
-
 export type EligibilityReason =
   | "eligible"
   | "admin"
@@ -37,11 +36,9 @@ export type EligibilityReason =
   | "chat_locked"
   | "muted";
 
-export interface FollowersChatSettings {
+export interface GambleChatSettings {
   promoCode: string;
   minWageredCents: number;
-  discordLabel: string;
-  discordUrl: string;
   locked: boolean;
   autoSimEnabled: boolean;
   autoSimIntervalSec: number;
@@ -49,28 +46,22 @@ export interface FollowersChatSettings {
 
 const CHAT_SETTING_KEYS = [
   "promo_code",
-  "followers_chat_min_wagered_cents",
-  "followers_chat_discord_label",
-  "followers_chat_discord_url",
-  "followers_chat_locked",
-  "followers_chat_auto_sim_enabled",
-  "followers_chat_auto_sim_interval_sec",
+  "gamble_chat_min_wagered_cents",
+  "gamble_chat_locked",
+  "gamble_chat_auto_sim_enabled",
+  "gamble_chat_auto_sim_interval_sec",
 ] as const;
 
 const SIM_CHAT_LINES = [
   "Anyone grinding the leaderboard today? Numbers are moving fast.",
-  "Just checked the latest channel news — hype for tonight's stream!",
+  "Just checked the latest channel blog — hype for tonight's stream!",
   "Make sure your partner username is saved in Account Settings before the next raffle.",
   "Good luck on the spins tonight everyone!",
   "Who is leading the race right now?",
-  "Code KDEENOFF gang checking in from Discord!",
+  "Code KDEENOFF gang checking in — let's hit a max win tonight!",
   "Waiting for the bonus hunt to start on Kick.",
   "That last raffle spin was so close!",
 ] as const;
-
-function cleanSource(raw: unknown): ChatSource {
-  return asTrimmed(raw).toLowerCase() === "discord" ? "discord" : "site";
-}
 
 function cleanColor(raw: unknown): string {
   const s = asTrimmed(raw);
@@ -87,13 +78,6 @@ function cleanAvatar(raw: unknown): string {
   if (s.startsWith("/") && !s.startsWith("//")) return s;
   if (/^https:\/\//i.test(s)) return s;
   return "";
-}
-
-function cleanDiscordUrl(raw: unknown): string | null {
-  const s = asTrimmed(raw).slice(0, 300);
-  if (!s) return "";
-  if (/^https:\/\/(discord\.gg|discord\.com|discordapp\.com)\//i.test(s)) return s;
-  return null;
 }
 
 function cleanMessageContent(raw: unknown): string {
@@ -129,26 +113,20 @@ function parsePositiveId(seg: unknown): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
-function resolveAuthorAvatar(avatar: string, authorName: string, source: ChatSource): string {
+function resolveAuthorAvatar(avatar: string, authorName: string): string {
   if (avatar) return avatar;
-  return buildLeaderboardAvatarUrl(
-    authorName || "follower",
-    source === "discord" ? "kdeenoff-camo" : "kdeenoff",
-  );
+  return buildLeaderboardAvatarUrl(authorName || "player", "kdeenoff");
 }
 
 function mapPublicMessage(row: Row) {
-  const source = cleanSource(row.source);
-  const authorName = String(row.author_name || "Follower");
+  const authorName = String(row.author_name || "Player");
   const rawAvatar = String(row.author_avatar || "");
   return {
     id: Number(row.id),
-    source,
     author_name: authorName,
-    author_avatar: resolveAuthorAvatar(rawAvatar, authorName, source),
+    author_avatar: resolveAuthorAvatar(rawAvatar, authorName),
     author_color: cleanColor(row.author_color),
     author_badge: String(row.author_badge || ""),
-    discord_tag: String(row.discord_tag || ""),
     content: String(row.content || ""),
     pinned: Number(row.pinned) ? 1 : 0,
     created_at: Number(row.created_at) || 0,
@@ -164,24 +142,21 @@ function mapAdminMessage(row: Row) {
 }
 
 function mapPersona(row: Row) {
-  const source = cleanSource(row.source);
   const name = String(row.name || "");
   const rawAvatar = String(row.avatar_url || "");
   return {
     id: Number(row.id),
-    source,
     name,
-    avatar_url: resolveAuthorAvatar(rawAvatar, name, source),
+    avatar_url: resolveAuthorAvatar(rawAvatar, name),
     raw_avatar_url: rawAvatar,
     color: cleanColor(row.color),
     badge: String(row.badge || ""),
-    discord_tag: String(row.discord_tag || ""),
     created_at: Number(row.created_at) || 0,
   };
 }
 
 @Injectable()
-export class FollowersChatService {
+export class GambleChatService {
   constructor(
     private readonly db: DatabaseService,
     private readonly session: SessionService,
@@ -189,7 +164,7 @@ export class FollowersChatService {
     private readonly audit: AuditService,
   ) {}
 
-  async loadChatSettings(): Promise<FollowersChatSettings> {
+  async loadChatSettings(): Promise<GambleChatSettings> {
     const placeholders = CHAT_SETTING_KEYS.map(() => "?").join(", ");
     const rows = await this.db.all<{ key: string; value: string }>(
       `SELECT key, value FROM site_settings WHERE key IN (${placeholders})`,
@@ -199,10 +174,10 @@ export class FollowersChatService {
     for (const r of rows) {
       map[r.key] = String(r.value ?? "");
     }
-    const minRaw = Number(map.followers_chat_min_wagered_cents);
+    const minRaw = Number(map.gamble_chat_min_wagered_cents);
     const minWageredCents =
       Number.isFinite(minRaw) && minRaw >= 0 ? Math.min(100_000_000, Math.trunc(minRaw)) : 1;
-    const intervalRaw = Number(map.followers_chat_auto_sim_interval_sec);
+    const intervalRaw = Number(map.gamble_chat_auto_sim_interval_sec);
     const autoSimIntervalSec =
       Number.isFinite(intervalRaw) && intervalRaw >= 15
         ? Math.min(3600, Math.trunc(intervalRaw))
@@ -211,12 +186,10 @@ export class FollowersChatService {
     return {
       promoCode: extractPromoCode(map.promo_code) || "KDEENOFF",
       minWageredCents,
-      discordLabel: (map.followers_chat_discord_label || "#followers-chat").trim().slice(0, 40) || "#followers-chat",
-      discordUrl: cleanDiscordUrl(map.followers_chat_discord_url) || "",
-      locked: map.followers_chat_locked === "1" || map.followers_chat_locked === "true",
+      locked: map.gamble_chat_locked === "1" || map.gamble_chat_locked === "true",
       autoSimEnabled:
-        map.followers_chat_auto_sim_enabled === "1" ||
-        map.followers_chat_auto_sim_enabled === "true",
+        map.gamble_chat_auto_sim_enabled === "1" ||
+        map.gamble_chat_auto_sim_enabled === "true",
       autoSimIntervalSec,
     };
   }
@@ -249,7 +222,7 @@ export class FollowersChatService {
 
   async resolveEligibility(
     req: Request,
-    settingsArg?: FollowersChatSettings,
+    settingsArg?: GambleChatSettings,
   ): Promise<{
     canWrite: boolean;
     reason: EligibilityReason;
@@ -361,11 +334,11 @@ export class FollowersChatService {
     };
   }
 
-  private async maybeRunAutoSim(settings: FollowersChatSettings): Promise<void> {
+  private async maybeRunAutoSim(settings: GambleChatSettings): Promise<void> {
     if (!settings.autoSimEnabled) return;
     const now = Date.now();
     const latest = await this.db.first<{ created_at: number; author_name: string }>(
-      `SELECT created_at, author_name FROM followers_chat_messages
+      `SELECT created_at, author_name FROM gamble_chat_messages
        WHERE created_at <= ?
        ORDER BY created_at DESC, id DESC LIMIT 1`,
       now,
@@ -374,7 +347,7 @@ export class FollowersChatService {
       return;
     }
 
-    const personas = await this.db.all<Row>(`SELECT * FROM followers_chat_personas`);
+    const personas = await this.db.all<Row>(`SELECT * FROM gamble_chat_personas`);
     if (personas.length === 0) return;
     const lastAuthor = String(latest?.author_name || "").toLowerCase();
     const candidates = personas.filter(
@@ -383,19 +356,16 @@ export class FollowersChatService {
     const pool = candidates.length > 0 ? candidates : personas;
     const picked = pool[Math.floor(Math.random() * pool.length)];
     const content = SIM_CHAT_LINES[Math.floor(Math.random() * SIM_CHAT_LINES.length)];
-    const source = cleanSource(picked.source);
 
     await this.db.run(
-      `INSERT INTO followers_chat_messages (
-         source, person_id, is_simulated, author_name, author_avatar,
-         author_color, author_badge, discord_tag, content, pinned, created_at
-       ) VALUES (?, NULL, 1, ?, ?, ?, ?, ?, ?, 0, ?)`,
-      source,
-      String(picked.name || "Follower"),
+      `INSERT INTO gamble_chat_messages (
+         person_id, is_simulated, author_name, author_avatar,
+         author_color, author_badge, content, pinned, created_at
+       ) VALUES (NULL, 1, ?, ?, ?, ?, ?, 0, ?)`,
+      String(picked.name || "Player"),
       String(picked.avatar_url || ""),
       cleanColor(picked.color),
       String(picked.badge || ""),
-      source === "discord" ? String(picked.discord_tag || picked.name || "") : "",
       content,
       now,
     );
@@ -405,14 +375,14 @@ export class FollowersChatService {
 
   private async trimOldMessages(): Promise<void> {
     const countRow = await this.db.first<{ c: number }>(
-      `SELECT COUNT(*) AS c FROM followers_chat_messages`,
+      `SELECT COUNT(*) AS c FROM gamble_chat_messages`,
     );
     if (Number(countRow?.c || 0) <= 400) return;
     await this.db.run(
-      `DELETE FROM followers_chat_messages
+      `DELETE FROM gamble_chat_messages
        WHERE pinned = 0
          AND id NOT IN (
-           SELECT id FROM followers_chat_messages ORDER BY created_at DESC, id DESC LIMIT 300
+           SELECT id FROM gamble_chat_messages ORDER BY created_at DESC, id DESC LIMIT 300
          )`,
     );
   }
@@ -426,17 +396,17 @@ export class FollowersChatService {
     }
 
     const rows = await this.db.all<Row>(
-      `SELECT id, source, author_name, author_avatar, author_color,
-              author_badge, discord_tag, content, pinned, created_at
-       FROM followers_chat_messages
+      `SELECT id, author_name, author_avatar, author_color,
+              author_badge, content, pinned, created_at
+       FROM gamble_chat_messages
        ORDER BY created_at DESC, id DESC
        LIMIT 80`,
     );
     const messages = rows.reverse().map(mapPublicMessage);
     const pinnedRow = await this.db.first<Row>(
-      `SELECT id, source, author_name, author_avatar, author_color,
-              author_badge, discord_tag, content, pinned, created_at
-       FROM followers_chat_messages
+      `SELECT id, author_name, author_avatar, author_color,
+              author_badge, content, pinned, created_at
+       FROM gamble_chat_messages
        WHERE pinned = 1
        ORDER BY id DESC
        LIMIT 1`,
@@ -448,8 +418,6 @@ export class FollowersChatService {
       pinnedMessage: pinnedRow ? mapPublicMessage(pinnedRow) : null,
       eligibility,
       settings: {
-        discordLabel: settings.discordLabel,
-        discordUrl: settings.discordUrl,
         locked: settings.locked,
         minWageredCents: settings.minWageredCents,
       },
@@ -485,7 +453,7 @@ export class FollowersChatService {
 
     if (!isChatStaff) {
       const recent = await this.db.first<{ created_at: number }>(
-        `SELECT created_at FROM followers_chat_messages
+        `SELECT created_at FROM gamble_chat_messages
          WHERE person_id = ? AND created_at > ?
          ORDER BY id DESC LIMIT 1`,
         person.id,
@@ -500,7 +468,7 @@ export class FollowersChatService {
       person.name ||
       person.partnerUsername ||
       (person.email ? person.email.split("@")[0] : "") ||
-      "Follower";
+      "Player";
     const authorAvatar =
       person.kickUserId && person.name
         ? buildLeaderboardAvatarUrl(person.name)
@@ -509,10 +477,10 @@ export class FollowersChatService {
     const authorColor = roles.roleColor || "";
 
     const res = await this.db.run(
-      `INSERT INTO followers_chat_messages (
-         source, person_id, is_simulated, author_name, author_avatar,
-         author_color, author_badge, discord_tag, content, pinned, created_at
-       ) VALUES ('site', ?, 0, ?, ?, ?, ?, '', ?, 0, ?)`,
+      `INSERT INTO gamble_chat_messages (
+         person_id, is_simulated, author_name, author_avatar,
+         author_color, author_badge, content, pinned, created_at
+       ) VALUES (?, 0, ?, ?, ?, ?, ?, 0, ?)`,
       person.id,
       authorName.slice(0, 48),
       authorAvatar,
@@ -524,9 +492,9 @@ export class FollowersChatService {
     await this.trimOldMessages();
 
     const row = await this.db.first<Row>(
-      `SELECT id, source, author_name, author_avatar, author_color,
-              author_badge, discord_tag, content, pinned, created_at
-       FROM followers_chat_messages WHERE id = ?`,
+      `SELECT id, author_name, author_avatar, author_color,
+              author_badge, content, pinned, created_at
+       FROM gamble_chat_messages WHERE id = ?`,
       Number(res.lastRowId),
     );
 
@@ -543,7 +511,7 @@ export class FollowersChatService {
     returnAdminRow: boolean,
   ): Promise<HttpResult> {
     const current = await this.db.first<Row>(
-      `SELECT * FROM followers_chat_messages WHERE id = ?`,
+      `SELECT * FROM gamble_chat_messages WHERE id = ?`,
       id,
     );
     if (!current) return notFound("Message not found");
@@ -570,9 +538,9 @@ export class FollowersChatService {
 
     if (nextPinned) {
       await this.db.batch([
-        this.db.stmt(`UPDATE followers_chat_messages SET pinned = 0 WHERE pinned = 1`),
+        this.db.stmt(`UPDATE gamble_chat_messages SET pinned = 0 WHERE pinned = 1`),
         this.db.stmt(
-          `UPDATE followers_chat_messages SET pinned = 1, content = ?, created_at = ? WHERE id = ?`,
+          `UPDATE gamble_chat_messages SET pinned = 1, content = ?, created_at = ? WHERE id = ?`,
           nextContent,
           nextCreatedAt,
           id,
@@ -580,7 +548,7 @@ export class FollowersChatService {
       ]);
     } else {
       await this.db.run(
-        `UPDATE followers_chat_messages SET pinned = 0, content = ?, created_at = ? WHERE id = ?`,
+        `UPDATE gamble_chat_messages SET pinned = 0, content = ?, created_at = ? WHERE id = ?`,
         nextContent,
         nextCreatedAt,
         id,
@@ -588,7 +556,7 @@ export class FollowersChatService {
     }
 
     const updated = await this.db.first<Row>(
-      `SELECT * FROM followers_chat_messages WHERE id = ?`,
+      `SELECT * FROM gamble_chat_messages WHERE id = ?`,
       id,
     );
     await this.audit.audit(actor, "chat.msg_update", String(id), {
@@ -619,11 +587,11 @@ export class FollowersChatService {
     const id = parsePositiveId(idSeg);
     if (!id) return notFound("Message not found");
     const row = await this.db.first<Row>(
-      `SELECT id, author_name, content FROM followers_chat_messages WHERE id = ?`,
+      `SELECT id, author_name, content FROM gamble_chat_messages WHERE id = ?`,
       id,
     );
     if (!row) return notFound("Message not found");
-    await this.db.run(`DELETE FROM followers_chat_messages WHERE id = ?`, id);
+    await this.db.run(`DELETE FROM gamble_chat_messages WHERE id = ?`, id);
     await this.audit.audit(actor, "chat.delete_msg", String(id), {
       author: String(row.author_name || ""),
     });
@@ -643,11 +611,11 @@ export class FollowersChatService {
       }
       const [msgRows, personaRows, lbRows, settings] = await Promise.all([
         this.db.all<Row>(
-          `SELECT * FROM followers_chat_messages ORDER BY created_at DESC, id DESC LIMIT 120`,
+          `SELECT * FROM gamble_chat_messages ORDER BY created_at DESC, id DESC LIMIT 120`,
         ),
         perms.canStudio
           ? this.db.all<Row>(
-              `SELECT * FROM followers_chat_personas ORDER BY source ASC, id ASC`,
+              `SELECT * FROM gamble_chat_personas ORDER BY id ASC`,
             )
           : Promise.resolve([] as Row[]),
         perms.canStudio
@@ -679,7 +647,6 @@ export class FollowersChatService {
       if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
       const body = await readBody(req);
       if (!body) return badRequest("Invalid payload");
-      const source = cleanSource(body.source);
       const authorName = asTrimmed(body.author_name).slice(0, 48);
       if (!authorName) return badRequest("Author name is required");
       const content = cleanMessageContent(body.content);
@@ -688,10 +655,6 @@ export class FollowersChatService {
       const authorAvatar = cleanAvatar(body.author_avatar);
       const authorColor = cleanColor(body.author_color);
       const authorBadge = cleanBadge(body.author_badge);
-      const discordTag =
-        source === "discord"
-          ? asTrimmed(body.discord_tag || authorName).slice(0, 48)
-          : "";
       const pinned = asBool(body.pinned) === true ? 1 : 0;
       let createdAt = Date.now();
       if (body.created_at !== undefined && body.created_at !== null && body.created_at !== "") {
@@ -703,18 +666,16 @@ export class FollowersChatService {
       let insertedId = 0;
       if (pinned) {
         const batchRes = await this.db.batch([
-          this.db.stmt(`UPDATE followers_chat_messages SET pinned = 0 WHERE pinned = 1`),
+          this.db.stmt(`UPDATE gamble_chat_messages SET pinned = 0 WHERE pinned = 1`),
           this.db.stmt(
-            `INSERT INTO followers_chat_messages (
-               source, person_id, is_simulated, author_name, author_avatar,
-               author_color, author_badge, discord_tag, content, pinned, created_at
-             ) VALUES (?, NULL, 1, ?, ?, ?, ?, ?, ?, 1, ?)`,
-            source,
+            `INSERT INTO gamble_chat_messages (
+               person_id, is_simulated, author_name, author_avatar,
+               author_color, author_badge, content, pinned, created_at
+             ) VALUES (NULL, 1, ?, ?, ?, ?, ?, 1, ?)`,
             authorName,
             authorAvatar,
             authorColor,
             authorBadge,
-            discordTag,
             content,
             createdAt,
           ),
@@ -722,16 +683,14 @@ export class FollowersChatService {
         insertedId = Number(batchRes[1]?.lastRowId) || 0;
       } else {
         const res = await this.db.run(
-          `INSERT INTO followers_chat_messages (
-             source, person_id, is_simulated, author_name, author_avatar,
-             author_color, author_badge, discord_tag, content, pinned, created_at
-           ) VALUES (?, NULL, 1, ?, ?, ?, ?, ?, ?, 0, ?)`,
-          source,
+          `INSERT INTO gamble_chat_messages (
+             person_id, is_simulated, author_name, author_avatar,
+             author_color, author_badge, content, pinned, created_at
+           ) VALUES (NULL, 1, ?, ?, ?, ?, ?, 0, ?)`,
           authorName,
           authorAvatar,
           authorColor,
           authorBadge,
-          discordTag,
           content,
           createdAt,
         );
@@ -739,10 +698,10 @@ export class FollowersChatService {
       }
 
       const row = insertedId
-        ? await this.db.first<Row>(`SELECT * FROM followers_chat_messages WHERE id = ?`, insertedId)
+        ? await this.db.first<Row>(`SELECT * FROM gamble_chat_messages WHERE id = ?`, insertedId)
         : null;
       await this.trimOldMessages();
-      await this.audit.audit(actor, "chat.sim_send", source, {
+      await this.audit.audit(actor, "chat.sim_send", "gamble_chat", {
         author: authorName,
         pinned: Boolean(pinned),
         created_at: createdAt,
@@ -761,11 +720,11 @@ export class FollowersChatService {
 
       if (m === "DELETE") {
         const current = await this.db.first<Row>(
-          `SELECT id, author_name FROM followers_chat_messages WHERE id = ?`,
+          `SELECT id, author_name FROM gamble_chat_messages WHERE id = ?`,
           id,
         );
         if (!current) return notFound("Message not found");
-        await this.db.run(`DELETE FROM followers_chat_messages WHERE id = ?`, id);
+        await this.db.run(`DELETE FROM gamble_chat_messages WHERE id = ?`, id);
         await this.audit.audit(actor, "chat.delete_msg", String(id), {
           author: String(current.author_name || ""),
         });
@@ -781,8 +740,8 @@ export class FollowersChatService {
       const mode = asTrimmed(body?.mode).toLowerCase() === "simulated" ? "simulated" : "all";
       const res =
         mode === "simulated"
-          ? await this.db.run(`DELETE FROM followers_chat_messages WHERE is_simulated = 1`)
-          : await this.db.run(`DELETE FROM followers_chat_messages`);
+          ? await this.db.run(`DELETE FROM gamble_chat_messages WHERE is_simulated = 1`)
+          : await this.db.run(`DELETE FROM gamble_chat_messages`);
       await this.audit.audit(actor, "chat.clear", mode, { deleted: res.changes });
       return jsonResponse({ ok: true, deleted: res.changes });
     }
@@ -791,32 +750,27 @@ export class FollowersChatService {
       if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
       const body = await readBody(req);
       if (!body) return badRequest("Invalid payload");
-      const source = cleanSource(body.source);
       const name = asTrimmed(body.name).slice(0, 48);
       if (!name) return badRequest("Persona name is required");
       const avatarUrl = cleanAvatar(body.avatar_url);
       const color = cleanColor(body.color);
       const badge = cleanBadge(body.badge);
-      const discordTag =
-        source === "discord" ? asTrimmed(body.discord_tag || name).slice(0, 48) : "";
       const now = Date.now();
 
       const res = await this.db.run(
-        `INSERT INTO followers_chat_personas (source, name, avatar_url, color, badge, discord_tag, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        source,
+        `INSERT INTO gamble_chat_personas (name, avatar_url, color, badge, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
         name,
         avatarUrl,
         color,
         badge,
-        discordTag,
         now,
       );
       const row = await this.db.first<Row>(
-        `SELECT * FROM followers_chat_personas WHERE id = ?`,
+        `SELECT * FROM gamble_chat_personas WHERE id = ?`,
         Number(res.lastRowId),
       );
-      await this.audit.audit(actor, "chat.persona_create", name, { source });
+      await this.audit.audit(actor, "chat.persona_create", name, {});
       return jsonResponse({ ok: true, persona: row ? mapPersona(row) : null });
     }
 
@@ -825,11 +779,11 @@ export class FollowersChatService {
       const id = parsePositiveId(segs[1]);
       if (!id) return notFound("Persona not found");
       const current = await this.db.first<Row>(
-        `SELECT id, name FROM followers_chat_personas WHERE id = ?`,
+        `SELECT id, name FROM gamble_chat_personas WHERE id = ?`,
         id,
       );
       if (!current) return notFound("Persona not found");
-      await this.db.run(`DELETE FROM followers_chat_personas WHERE id = ?`, id);
+      await this.db.run(`DELETE FROM gamble_chat_personas WHERE id = ?`, id);
       await this.audit.audit(actor, "chat.persona_delete", String(id), {
         name: String(current.name || ""),
       });
@@ -849,20 +803,6 @@ export class FollowersChatService {
           return badRequest("Minimum wagered must be between 0 and 100,000,000 cents");
         }
         minWageredCents = n;
-      }
-
-      const discordLabel =
-        body.discordLabel !== undefined
-          ? asTrimmed(body.discordLabel).slice(0, 40) || "#followers-chat"
-          : current.discordLabel;
-
-      let discordUrl = current.discordUrl;
-      if (body.discordUrl !== undefined) {
-        const cleaned = cleanDiscordUrl(body.discordUrl);
-        if (cleaned === null) {
-          return badRequest("Discord URL must be empty or start with https://discord.gg/ or https://discord.com/");
-        }
-        discordUrl = cleaned;
       }
 
       const lockedFlag =
@@ -886,12 +826,10 @@ export class FollowersChatService {
 
       const now = Date.now();
       const pairs: [string, string][] = [
-        ["followers_chat_min_wagered_cents", String(minWageredCents)],
-        ["followers_chat_discord_label", discordLabel],
-        ["followers_chat_discord_url", discordUrl],
-        ["followers_chat_locked", lockedFlag ? "1" : "0"],
-        ["followers_chat_auto_sim_enabled", autoSimFlag ? "1" : "0"],
-        ["followers_chat_auto_sim_interval_sec", String(autoSimIntervalSec)],
+        ["gamble_chat_min_wagered_cents", String(minWageredCents)],
+        ["gamble_chat_locked", lockedFlag ? "1" : "0"],
+        ["gamble_chat_auto_sim_enabled", autoSimFlag ? "1" : "0"],
+        ["gamble_chat_auto_sim_interval_sec", String(autoSimIntervalSec)],
       ];
 
       const stmts: BoundStatement[] = pairs.map(([key, value]) =>
@@ -904,7 +842,7 @@ export class FollowersChatService {
         ),
       );
       await this.db.batch(stmts);
-      await this.audit.audit(actor, "chat.settings", "followers_chat", {
+      await this.audit.audit(actor, "chat.settings", "gamble_chat", {
         minWageredCents,
         locked: lockedFlag,
         autoSimEnabled: autoSimFlag,

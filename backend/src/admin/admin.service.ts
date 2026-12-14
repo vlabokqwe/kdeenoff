@@ -56,8 +56,8 @@ import {
   parsePermissionsList,
   toRoleSlug,
 } from "../access/roles";
-import { FollowersChatService } from "../followers-chat/followers-chat.service";
-import { NewsService } from "../news/news.service";
+import { GambleChatService } from "../gamble-chat/gamble-chat.service";
+import { BlogService } from "../blog/blog.service";
 import { RafflesService } from "../raffles/raffles.service";
 import { normalizeUserRole, type UserRole } from "../session/session.service";
 import { WagerGrowthService } from "../wager-growth/wager-growth.service";
@@ -120,8 +120,8 @@ export class AdminService {
     private readonly wagerGrowth: WagerGrowthService,
     private readonly raffles: RafflesService,
     private readonly partnerSync: PartnerSyncService,
-    private readonly news: NewsService,
-    private readonly followersChat: FollowersChatService,
+    private readonly blog: BlogService,
+    private readonly gambleChat: GambleChatService,
   ) { }
 
   async handleAdmin(
@@ -190,51 +190,51 @@ export class AdminService {
       return this.raffles.handleAdminRaffles(req, segs.slice(1), m, actor);
     }
 
-    if (segs[0] === "news") {
-      if (!hasPerm("news")) return forbidden("Forbidden");
-      return this.news.handleAdminNews(req, segs.slice(1), m, actor);
+    if (segs[0] === "blog" || segs[0] === "news") {
+      if (!hasPerm("blog")) return forbidden("Forbidden");
+      return this.blog.handleAdminBlog(req, segs.slice(1), m, actor);
     }
 
     if (segs[0] === "chat") {
       const canStudio = hasPerm("chat_studio");
       const canModerate = hasPerm("chat_moderate") || canStudio;
       if (!canModerate && !canStudio) return forbidden("Forbidden");
-      return this.followersChat.handleAdminChat(req, segs.slice(1), m, actor, {
-        canModerate,
-        canStudio,
-      });
-    }
+        return this.gambleChat.handleAdminChat(req, segs.slice(1), m, actor, {
+          canModerate,
+          canStudio,
+        });
+      }
 
     if (segs[0] === "roles") {
-      return this.handleRoles(req, segs.slice(1), m, actor, isAdmin, hasPerm("users"));
-    }
+        return this.handleRoles(req, segs.slice(1), m, actor, isAdmin, hasPerm("users"));
+      }
 
-    if (segs[0] === "users") {
-      if (!hasPerm("users")) return forbidden("Forbidden");
-      return this.handleUsers(req, segs.slice(1), m, actor, isAdmin);
-    }
+      if (segs[0] === "users") {
+        if (!hasPerm("users")) return forbidden("Forbidden");
+        return this.handleUsers(req, segs.slice(1), m, actor, isAdmin);
+      }
 
-    if (segs[0] === "site") {
-      if (!hasPerm("settings")) return forbidden("Forbidden");
-      return this.handleSite(req, segs.slice(1), m, actor);
-    }
+      if (segs[0] === "site") {
+        if (!hasPerm("settings")) return forbidden("Forbidden");
+        return this.handleSite(req, segs.slice(1), m, actor);
+      }
 
-    if (segs[0] === "audit") {
-      if (!hasPerm("audit")) return forbidden("Forbidden");
-      return this.handleAudit(req);
-    }
+      if (segs[0] === "audit") {
+        if (!hasPerm("audit")) return forbidden("Forbidden");
+        return this.handleAudit(req);
+      }
 
-    return notFound();
-  }
+      return notFound();
+    }
 
   private async handleRoles(
-    req: Request,
-    segs: string[],
-    m: string,
-    actor: Actor,
-    isAdmin: boolean,
-    canViewUsers: boolean,
-  ): Promise<HttpResult> {
+      req: Request,
+      segs: string[],
+      m: string,
+      actor: Actor,
+      isAdmin: boolean,
+      canViewUsers: boolean,
+    ): Promise<HttpResult> {
     if (segs.length === 0 && m === "GET") {
       if (!isAdmin && !canViewUsers) return forbidden("Forbidden");
       const roles = await this.access.listAllRoles(true);
@@ -2056,7 +2056,7 @@ export class AdminService {
         );
         if (!ka) return notFound("User not found");
         const partnerUsername = String(ka.partner_username || "").trim();
-        const wageredCents = await this.followersChat.getPartnerWageredCents(partnerUsername);
+        const wageredCents = await this.gambleChat.getPartnerWageredCents(partnerUsername);
         const entries = await this.db.all(
           `SELECT re.id, re.raffle_id, re.created_at,
                   r.title, r.prize, r.winner, r.starts_at, r.ends_at, r.hidden
@@ -2102,7 +2102,7 @@ export class AdminService {
       if (!sp) return notFound("User not found");
 
       const partnerUsername = String(sp.partner_username || "").trim();
-      const wageredCents = await this.followersChat.getPartnerWageredCents(partnerUsername);
+      const wageredCents = await this.gambleChat.getPartnerWageredCents(partnerUsername);
 
       const sessions = await this.db.all(
         `SELECT created_at, expires_at FROM site_sessions
@@ -2346,7 +2346,7 @@ export class AdminService {
         );
       }
       await this.db.batch(stmts);
-      const wageredCents = await this.followersChat.getPartnerWageredCents(nextPartner);
+      const wageredCents = await this.gambleChat.getPartnerWageredCents(nextPartner);
       await this.audit.audit(actor, "user.chat_access", targetId, {
         chat_allowed: nextAllowed,
         chat_muted: nextMuted,
@@ -2521,8 +2521,8 @@ export class AdminService {
         clauses.push(`action LIKE 'role.%'`);
       } else if (domain === "chat") {
         clauses.push(`action LIKE 'chat.%'`);
-      } else if (domain === "news") {
-        clauses.push(`action LIKE 'news.%'`);
+      } else if (domain === "blog" || domain === "news") {
+        clauses.push(`(action LIKE 'blog.%' OR action LIKE 'news.%')`);
       } else if (domain === "site") {
         clauses.push(`action LIKE 'site.%'`);
       } else if (domain === "demo") {

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { adminApi, errorCode } from "../../lib/api";
 import {
-  describeNewsTarget,
+  BlogRichText,
+  DEFAULT_BLOG_REFERRALS,
+  describeBlogTarget,
   extractInlineLinks,
-  isSafeNewsTarget,
-  NewsRichText,
+  isSafeBlogTarget,
+  normalizeBlogTargetInput,
   removeInlineLinkAt,
   replaceInlineLinkAt,
-} from "../../lib/newsFormat";
+} from "../../lib/blogFormat";
 import { useUi } from "../../state/ui";
 import {
   IconArrowDown,
@@ -19,8 +21,14 @@ import {
   IconExternal,
   IconEye,
   IconEyeOff,
+  IconHeading,
+  IconHighlight,
+  IconInfo,
+  IconItalic,
   IconLink,
+  IconList,
   IconPlus,
+  IconQuote,
   IconRefresh,
   IconSliders,
   IconTrash,
@@ -29,15 +37,16 @@ import {
 } from "./AdminIcons";
 import {
   fmtShortDate,
+  type AdminBlogItem,
   type AdminBoard,
-  type AdminNewsItem,
   type AdminRaffle,
-  type NewsCardTheme,
-  type NewsPageSettings,
+  type BlogCardTheme,
+  type BlogPageSettings,
+  type BlogReferralLinks,
   type ToastKind,
 } from "./adminTypes";
 
-interface NewsTabProps {
+interface BlogTabProps {
   notify: (text: string, kind?: ToastKind) => void;
   onChanged: () => void;
   onOpenPublicPath: (path: string) => void;
@@ -47,14 +56,14 @@ const ART_PRESETS: readonly {
   label: string;
   poster: string;
   video: string;
-  theme: NewsCardTheme;
+  theme: BlogCardTheme;
 }[] = [
-  { label: "EmpireDrop Race", poster: "/img/deco/news/empiredrop-race.webp", video: "", theme: "indigo" },
-  { label: "EmpireDrop Boxes", poster: "/img/deco/news/empiredrop-boxes.webp", video: "", theme: "dark" },
-  { label: "Raffle Drum", poster: "/img/deco/news/raffle-draw.webp", video: "", theme: "indigo" },
-  { label: "Raffle Tickets", poster: "/img/deco/news/raffle-tickets.webp", video: "", theme: "sky" },
-  { label: "Code KDEENOFF", poster: "/img/deco/news/code-kdeenoff.webp", video: "", theme: "dark" },
-  { label: "Promo Key", poster: "/img/deco/news/code-neutral.webp", video: "", theme: "indigo" },
+  { label: "EmpireDrop Race", poster: "/img/deco/blog/empiredrop-race.webp", video: "", theme: "indigo" },
+  { label: "EmpireDrop Boxes", poster: "/img/deco/blog/empiredrop-boxes.webp", video: "", theme: "dark" },
+  { label: "Raffle Drum", poster: "/img/deco/blog/raffle-draw.webp", video: "", theme: "indigo" },
+  { label: "Raffle Tickets", poster: "/img/deco/blog/raffle-tickets.webp", video: "", theme: "sky" },
+  { label: "Code KDEENOFF", poster: "/img/deco/blog/code-kdeenoff.webp", video: "", theme: "dark" },
+  { label: "Promo Key", poster: "/img/deco/blog/code-neutral.webp", video: "", theme: "indigo" },
   { label: "Live Race", poster: "/img/deco/dash-live.webp", video: "/img/deco/dash-live.mp4", theme: "sky" },
   { label: "Raffle Burst", poster: "/img/deco/raffle-burst.webp", video: "/img/deco/raffle-burst.mp4", theme: "indigo" },
   { label: "Bonus Burst", poster: "/img/deco/bonus-burst.webp", video: "/img/deco/bonus-burst.mp4", theme: "coral" },
@@ -73,7 +82,7 @@ const ART_PRESETS: readonly {
   { label: "Bonus D", poster: "/img/deco/cards/bonus-d.webp", video: "/img/deco/cards/bonus-d.mp4", theme: "moss" },
 ];
 
-const THEMES: readonly { id: NewsCardTheme; label: string }[] = [
+const THEMES: readonly { id: BlogCardTheme; label: string }[] = [
   { id: "indigo", label: "Indigo" },
   { id: "sky", label: "Sky" },
   { id: "coral", label: "Coral" },
@@ -90,9 +99,9 @@ const SITE_PAGE_DESTINATIONS: readonly { label: string; url: string }[] = [
   { label: "Home", url: "/" },
 ];
 
-const DEFAULT_PAGE_SETTINGS: NewsPageSettings = {
+const DEFAULT_PAGE_SETTINGS: BlogPageSettings = {
   title: "Channel",
-  accent: "news",
+  accent: "blog",
   subtitle: "",
   columns: 3,
 };
@@ -134,10 +143,10 @@ async function encodeImageFileToDataUrl(file: File): Promise<string> {
   }
 }
 
-export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
-  const { adminNewsFocus, clearAdminNewsFocus } = useUi();
+export function BlogTab({ notify, onChanged, onOpenPublicPath }: BlogTabProps) {
+  const { adminBlogFocus, clearAdminBlogFocus } = useUi();
 
-  const [items, setItems] = useState<AdminNewsItem[]>([]);
+  const [items, setItems] = useState<AdminBlogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
@@ -153,13 +162,14 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
   // Dynamic link picker sources
   const [boards, setBoards] = useState<AdminBoard[]>([]);
   const [raffles, setRaffles] = useState<AdminRaffle[]>([]);
-  const [promoCode, setPromoCode] = useState("KDEENOFF");
+  const [referrals, setReferrals] = useState<BlogReferralLinks>(DEFAULT_BLOG_REFERRALS);
+  const promoCode = referrals.promoCode || "KDEENOFF";
 
   // Card editor state
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [title, setTitle] = useState("");
-  const [cardTheme, setCardTheme] = useState<NewsCardTheme>("indigo");
+  const [cardTheme, setCardTheme] = useState<BlogCardTheme>("indigo");
   const [mediaPoster, setMediaPoster] = useState("/img/deco/raffle-burst.webp");
   const [mediaVideo, setMediaVideo] = useState("/img/deco/raffle-burst.mp4");
   const [footnote, setFootnote] = useState("");
@@ -177,16 +187,21 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
   const [linkBuilderOpen, setLinkBuilderOpen] = useState(false);
   const [linkLabel, setLinkLabel] = useState("");
   const [linkTarget, setLinkTarget] = useState("/leaderboards/");
+  const [linkAsCta, setLinkAsCta] = useState(false);
   const [linkRange, setLinkRange] = useState<{ start: number; end: number } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await adminApi<{
-        news?: AdminNewsItem[];
-        settings?: Partial<NewsPageSettings>;
-      }>("/api/admin/news");
-      setItems(Array.isArray(res.news) ? res.news : []);
+        blog?: AdminBlogItem[];
+        settings?: Partial<BlogPageSettings>;
+        referrals?: Partial<BlogReferralLinks>;
+      }>("/api/admin/blog");
+      setItems(Array.isArray(res.blog) ? res.blog : []);
+      if (res.referrals && typeof res.referrals === "object") {
+        setReferrals({ ...DEFAULT_BLOG_REFERRALS, ...res.referrals });
+      }
       if (res.settings && typeof res.settings === "object") {
         const cols = Number(res.settings.columns);
         setPageTitle(
@@ -207,7 +222,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
         setPageColumns(cols === 1 || cols === 2 || cols === 3 ? cols : 3);
       }
     } catch (err) {
-      notify(`Failed to load news: ${errorCode(err)}`, "error");
+      notify(`Failed to load blog: ${errorCode(err)}`, "error");
     } finally {
       setLoading(false);
     }
@@ -233,7 +248,19 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
           : [],
       );
       const code = String(sRes.settings?.promo_code || "").trim();
-      if (code) setPromoCode(code);
+      const partnerName = String(sRes.settings?.partner_name || "").trim();
+      const partnerUrl = String(sRes.settings?.partner_signup_url || "").trim();
+      const empiredropUrl = String(sRes.settings?.empiredrop_signup_url || "").trim();
+      const kickUrl = String(sRes.settings?.kick_url || "").trim();
+      const telegramUrl = String(sRes.settings?.telegram_url || "").trim();
+      setReferrals((prev) => ({
+        promoCode: code || prev.promoCode,
+        partnerName: partnerName || prev.partnerName,
+        partnerUrl: /^https?:\/\//i.test(partnerUrl) ? partnerUrl : prev.partnerUrl,
+        empiredropUrl: /^https?:\/\//i.test(empiredropUrl) ? empiredropUrl : prev.empiredropUrl,
+        kickUrl: /^https?:\/\//i.test(kickUrl) ? kickUrl : prev.kickUrl,
+        telegramUrl: /^https?:\/\//i.test(telegramUrl) ? telegramUrl : prev.telegramUrl,
+      }));
     } catch {
       /* optional destination suggestions */
     }
@@ -260,7 +287,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
     setEditorOpen(true);
   }, [items.length]);
 
-  const startEdit = useCallback((item: AdminNewsItem) => {
+  const startEdit = useCallback((item: AdminBlogItem) => {
     setEditingId(item.id);
     setTitle(item.title);
     setCardTheme(item.card_theme || "indigo");
@@ -276,31 +303,31 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
     setEditorOpen(true);
   }, []);
 
-  // React to deep-link focus requests from the public /news/ page quick admin buttons
+  // React to deep-link focus requests from the public /blog/ page quick admin buttons
   useEffect(() => {
-    if (!adminNewsFocus) return;
-    if (adminNewsFocus.mode === "create") {
+    if (!adminBlogFocus) return;
+    if (adminBlogFocus.mode === "create") {
       startCreate();
-      clearAdminNewsFocus();
+      clearAdminBlogFocus();
       return;
     }
-    if (adminNewsFocus.mode === "header") {
+    if (adminBlogFocus.mode === "header") {
       setHeaderOpen(true);
-      clearAdminNewsFocus();
+      clearAdminBlogFocus();
       return;
     }
-    if (adminNewsFocus.mode === "edit" && !loading) {
-      const target = items.find((c) => c.id === adminNewsFocus.id);
+    if (adminBlogFocus.mode === "edit" && !loading) {
+      const target = items.find((c) => c.id === adminBlogFocus.id);
       if (target) startEdit(target);
-      clearAdminNewsFocus();
+      clearAdminBlogFocus();
     }
-  }, [adminNewsFocus, clearAdminNewsFocus, items, loading, startCreate, startEdit]);
+  }, [adminBlogFocus, clearAdminBlogFocus, items, loading, startCreate, startEdit]);
 
   const inlineLinks = useMemo(() => extractInlineLinks(footnote), [footnote]);
 
   const actionDestinations = useMemo(
     () => [
-      { label: "Open Chat", url: "action:chat" },
+      { label: "Open Gamble Chat", url: "action:chat" },
       { label: "Open Sign In", url: "action:login" },
       { label: "Open Register", url: "action:register" },
       { label: "Open Menu", url: "action:menu" },
@@ -313,7 +340,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
     e.preventDefault();
     setSavingSettings(true);
     try {
-      await adminApi("/api/admin/news/settings", {
+      await adminApi("/api/admin/blog/settings", {
         method: "PUT",
         body: {
           title: pageTitle.trim(),
@@ -322,7 +349,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
           columns: pageColumns,
         },
       });
-      notify("News page header & layout saved", "success");
+      notify("Blog page header & layout saved", "success");
       onChanged();
     } catch (err) {
       notify(`Failed to save page settings: ${errorCode(err)}`, "error");
@@ -333,8 +360,9 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
-    if (ctaUrl.trim() && !isSafeNewsTarget(ctaUrl)) {
-      notify("Card link must start with /, https://, http://, or action:", "error");
+    const normalizedCtaUrl = normalizeBlogTargetInput(ctaUrl);
+    if (normalizedCtaUrl && !isSafeBlogTarget(normalizedCtaUrl)) {
+      notify("Card link must start with /, https://, http://, action:, or ref:", "error");
       return;
     }
     setSaving(true);
@@ -347,23 +375,23 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
         media_video: mediaVideo.trim(),
         footnote: footnote.trim(),
         cta_label: ctaLabel.trim(),
-        cta_url: ctaUrl.trim(),
+        cta_url: normalizedCtaUrl,
         sort_order: Number(sortOrder) || 0,
         pinned,
         hidden,
       };
       if (editingId != null) {
-        await adminApi(`/api/admin/news/${editingId}`, {
+        await adminApi(`/api/admin/blog/${editingId}`, {
           method: "PUT",
           body: payload,
         });
-        notify("Updated news card", "success");
+        notify("Updated blog card", "success");
       } else {
-        await adminApi("/api/admin/news", {
+        await adminApi("/api/admin/blog", {
           method: "POST",
           body: payload,
         });
-        notify("Published news card", "success");
+        notify("Published blog card", "success");
       }
       setEditorOpen(false);
       await load();
@@ -375,10 +403,10 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
     }
   };
 
-  const handleDuplicate = async (item: AdminNewsItem) => {
+  const handleDuplicate = async (item: AdminBlogItem) => {
     setBusyId(item.id);
     try {
-      await adminApi("/api/admin/news", {
+      await adminApi("/api/admin/blog", {
         method: "POST",
         body: {
           title: item.title ? `${item.title} (Copy)` : "",
@@ -413,7 +441,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
     setBusyId(moved.id);
     setItems(next);
     try {
-      await adminApi("/api/admin/news/reorder", {
+      await adminApi("/api/admin/blog/reorder", {
         method: "POST",
         body: { ids: next.map((c) => c.id) },
       });
@@ -427,10 +455,10 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
     }
   };
 
-  const toggleFlag = async (item: AdminNewsItem, field: "pinned" | "hidden") => {
+  const toggleFlag = async (item: AdminBlogItem, field: "pinned" | "hidden") => {
     setBusyId(item.id);
     try {
-      await adminApi(`/api/admin/news/${item.id}`, {
+      await adminApi(`/api/admin/blog/${item.id}`, {
         method: "PATCH",
         body: { [field]: item[field] ? 0 : 1 },
       });
@@ -446,12 +474,12 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
   const handleDelete = async (id: number) => {
     setBusyId(id);
     try {
-      await adminApi(`/api/admin/news/${id}`, { method: "DELETE" });
+      await adminApi(`/api/admin/blog/${id}`, { method: "DELETE" });
       setConfirmDeleteId(null);
       if (editingId === id) setEditorOpen(false);
       await load();
       onChanged();
-      notify("Deleted news card", "success");
+      notify("Deleted blog card", "success");
     } catch (err) {
       notify(`Delete failed: ${errorCode(err)}`, "error");
     } finally {
@@ -466,7 +494,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
     setUploadingMedia(true);
     try {
       const dataUrl = await encodeImageFileToDataUrl(file);
-      const res = await adminApi<{ url: string }>("/api/admin/news/media", {
+      const res = await adminApi<{ url: string }>("/api/admin/blog/media", {
         method: "POST",
         body: { dataUrl },
       });
@@ -486,75 +514,157 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
     const ta = textareaRef.current;
     const start = ta ? ta.selectionStart : footnote.length;
     const end = ta ? ta.selectionEnd : footnote.length;
-    const selected = footnote.slice(start, end).replace(/[\[\]\r\n]/g, "").trim();
+    const rawSelected = footnote.slice(start, end).replace(/[\[\]\r\n]/g, "").trim();
+    const isCta = rawSelected.startsWith("!");
+    const selected = isCta ? rawSelected.slice(1).trim() : rawSelected;
     setLinkRange({ start, end });
     setLinkLabel(selected || "highlighted word");
+    setLinkAsCta(isCta);
     setLinkBuilderOpen((prev) => !prev || Boolean(selected));
   };
 
+  const insertTokenAtRange = useCallback(
+    (token: string, rangeOverride?: { start: number; end: number } | null) => {
+      const ta = textareaRef.current;
+      const start = rangeOverride ? rangeOverride.start : ta ? ta.selectionStart : footnote.length;
+      const end = rangeOverride ? rangeOverride.end : ta ? ta.selectionEnd : footnote.length;
+      const safeStart = Math.max(0, Math.min(start, footnote.length));
+      const safeEnd = Math.max(safeStart, Math.min(end, footnote.length));
+      const prefixSpace =
+        safeStart > 0 && !/[\s(\n]/.test(footnote[safeStart - 1]) && safeStart === safeEnd ? " " : "";
+      const next = `${footnote.slice(0, safeStart)}${prefixSpace}${token}${footnote.slice(safeEnd)}`;
+      setFootnote(next);
+      requestAnimationFrame(() => {
+        if (ta) {
+          const pos = safeStart + prefixSpace.length + token.length;
+          ta.focus();
+          ta.setSelectionRange(pos, pos);
+        }
+      });
+    },
+    [footnote],
+  );
+
   const insertHighlightedLink = () => {
-    const cleanLabel = linkLabel.replace(/[\[\]\r\n]/g, "").trim();
-    const cleanTarget = linkTarget.trim();
+    const cleanLabel = linkLabel
+      .replace(/[\[\]\r\n]/g, "")
+      .trim()
+      .replace(/^!/, "")
+      .replace(/^btn:/i, "")
+      .trim();
+    const cleanTarget = normalizeBlogTargetInput(linkTarget);
     if (!cleanLabel) {
       notify("Enter the word or phrase to highlight", "error");
       return;
     }
-    if (!isSafeNewsTarget(cleanTarget)) {
-      notify("Destination must start with /, https://, http://, or action:", "error");
+    if (!isSafeBlogTarget(cleanTarget)) {
+      notify("Destination must start with /, https://, http://, action:, or ref:", "error");
       return;
     }
-    const token = `[${cleanLabel}](${cleanTarget})`;
-    const ta = textareaRef.current;
-    const start = linkRange ? linkRange.start : ta ? ta.selectionStart : footnote.length;
-    const end = linkRange ? linkRange.end : ta ? ta.selectionEnd : footnote.length;
-    const safeStart = Math.max(0, Math.min(start, footnote.length));
-    const safeEnd = Math.max(safeStart, Math.min(end, footnote.length));
-    const prefixSpace =
-      safeStart > 0 && !/[\s(]/.test(footnote[safeStart - 1]) && safeStart === safeEnd ? " " : "";
-    const next = `${footnote.slice(0, safeStart)}${prefixSpace}${token}${footnote.slice(safeEnd)}`;
-    setFootnote(next);
+    const token = `[${linkAsCta ? "!" : ""}${cleanLabel}](${cleanTarget})`;
+    insertTokenAtRange(token, linkRange);
     setLinkBuilderOpen(false);
     setLinkRange(null);
-    requestAnimationFrame(() => {
-      if (ta) {
-        const pos = safeStart + prefixSpace.length + token.length;
-        ta.focus();
-        ta.setSelectionRange(pos, pos);
-      }
-    });
   };
 
-  const wrapSelectionBold = () => {
+  const wrapSelectionInline = (marker: string, fallbackText: string) => {
     const ta = textareaRef.current;
     const start = ta ? ta.selectionStart : footnote.length;
     const end = ta ? ta.selectionEnd : footnote.length;
-    const selected = footnote.slice(start, end).replace(/\*/g, "").trim() || "bold text";
-    const token = `**${selected}**`;
+    const selected = footnote.slice(start, end).replace(/[\r\n]/g, " ").trim() || fallbackText;
+    const token = `${marker}${selected}${marker}`;
     const next = `${footnote.slice(0, start)}${token}${footnote.slice(end)}`;
     setFootnote(next);
     requestAnimationFrame(() => {
       if (ta) {
         ta.focus();
-        ta.setSelectionRange(start + 2, start + 2 + selected.length);
+        ta.setSelectionRange(start + marker.length, start + marker.length + selected.length);
       }
     });
+  };
+
+  const applyLinePrefix = (prefix: string, fallbackText: string) => {
+    const ta = textareaRef.current;
+    const start = ta ? ta.selectionStart : footnote.length;
+    const end = ta ? ta.selectionEnd : footnote.length;
+    if (start === end) {
+      const needLeadingNewline = start > 0 && footnote[start - 1] !== "\n";
+      const snippet = `${needLeadingNewline ? "\n" : ""}${prefix}${fallbackText}`;
+      const next = `${footnote.slice(0, start)}${snippet}${footnote.slice(end)}`;
+      setFootnote(next);
+      requestAnimationFrame(() => {
+        if (ta) {
+          const textStart = start + (needLeadingNewline ? 1 : 0) + prefix.length;
+          ta.focus();
+          ta.setSelectionRange(textStart, textStart + fallbackText.length);
+        }
+      });
+      return;
+    }
+    const lineStart = footnote.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const rawLineEnd = footnote.indexOf("\n", end);
+    const lineEnd = rawLineEnd === -1 ? footnote.length : rawLineEnd;
+    const block = footnote.slice(lineStart, lineEnd);
+    const formatted = block
+      .split("\n")
+      .map((line) => (line.trim() ? `${prefix}${line.replace(/^(?:#{1,3}\s+|[-*•]\s+|>\s+)/, "")}` : line))
+      .join("\n");
+    const next = `${footnote.slice(0, lineStart)}${formatted}${footnote.slice(lineEnd)}`;
+    setFootnote(next);
+    requestAnimationFrame(() => {
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(lineStart, lineStart + formatted.length);
+      }
+    });
+  };
+
+  const insertDividerBlock = () => {
+    const ta = textareaRef.current;
+    const pos = ta ? ta.selectionStart : footnote.length;
+    const before = footnote.slice(0, pos);
+    const after = footnote.slice(ta ? ta.selectionEnd : pos);
+    const lead = before.length === 0 ? "" : before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+    const trail = after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
+    const block = `${lead}---${trail}`;
+    setFootnote(`${before}${block}${after}`);
+    requestAnimationFrame(() => {
+      if (ta) {
+        const nextPos = before.length + block.length;
+        ta.focus();
+        ta.setSelectionRange(nextPos, nextPos);
+      }
+    });
+  };
+
+  const insertQuickEmpireDropLink = () => {
+    const ta = textareaRef.current;
+    const start = ta ? ta.selectionStart : footnote.length;
+    const end = ta ? ta.selectionEnd : footnote.length;
+    const selected = footnote.slice(start, end).replace(/[\[\]\r\n]/g, "").trim() || "EmpireDrop";
+    insertTokenAtRange(`[${selected}](${referrals.empiredropUrl})`, { start, end });
   };
 
   const insertQuickPromoToken = () => {
     const ta = textareaRef.current;
     const start = ta ? ta.selectionStart : footnote.length;
     const end = ta ? ta.selectionEnd : footnote.length;
-    const token = `[${promoCode}](action:copy:${promoCode})`;
-    const prefix = start > 0 && !/\s/.test(footnote[start - 1]) ? " " : "";
-    const next = `${footnote.slice(0, start)}${prefix}${token}${footnote.slice(end)}`;
-    setFootnote(next);
+    const selected = footnote.slice(start, end).replace(/[\[\]\r\n]/g, "").trim() || promoCode;
+    insertTokenAtRange(`[${selected}](action:copy:${promoCode})`, { start, end });
+  };
+
+  const pickReferralPreset = (targetUrl: string, suggestedLabel: string) => {
+    setLinkTarget(targetUrl);
+    if (!linkLabel.trim() || linkLabel.trim() === "highlighted word") {
+      setLinkLabel(suggestedLabel);
+    }
   };
 
   return (
     <div className="kadm-stack">
       <div className="kadm-toolbar">
         <div>
-          <h2 className="kadm-section-title">Channel News Studio</h2>
+          <h2 className="kadm-section-title">Channel Blog Studio</h2>
           <p className="kadm-muted">
             Customize artwork cards, borderless text with highlighted word links/buttons, and page layout.
           </p>
@@ -571,10 +681,10 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
           <button
             type="button"
             className="kadm-btn kadm-btn--ghost kadm-btn--sm"
-            onClick={() => onOpenPublicPath("/news/")}
+            onClick={() => onOpenPublicPath("/blog/")}
           >
             <IconExternal size={14} />
-            <span>Open /news/</span>
+            <span>Open /blog/</span>
           </button>
           <button
             type="button"
@@ -601,7 +711,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
             <div>
               <h3 className="kadm-panel__title">Page Header &amp; Grid Layout</h3>
               <p className="kadm-panel__sub">
-                Leave Subtitle empty to keep the top of /news/ completely clean.
+                Leave Subtitle empty to keep the top of /blog/ completely clean.
               </p>
             </div>
             <button
@@ -643,7 +753,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                 <input
                   type="text"
                   className="kadm-input"
-                  placeholder="news"
+                  placeholder="blog"
                   maxLength={80}
                   value={pageAccent}
                   onChange={(e) => setPageAccent(e.target.value)}
@@ -717,7 +827,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
         <form className="kadm-card kadm-panel" onSubmit={(e) => void handleSave(e)}>
           <div className="kadm-panel__head">
             <h3 className="kadm-panel__title">
-              {editingId != null ? `Edit News Card #${editingId}` : "Create News Card"}
+              {editingId != null ? `Edit Blog Card #${editingId}` : "Create Blog Card"}
             </h3>
             <button
               type="button"
@@ -728,7 +838,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
             </button>
           </div>
 
-          <div className="kadm-news-editor-grid">
+          <div className="kadm-blog-editor-grid">
             <div className="kadm-form-grid">
               <label className="kadm-field kadm-field--full">
                 <span className="kadm-field__label">Card Headline (Optional — leave empty for pure artwork)</span>
@@ -783,14 +893,14 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                     </button>
                   </div>
                 </div>
-                <div className="kadm-news-art-grid">
+                <div className="kadm-blog-art-grid">
                   {ART_PRESETS.map((p) => {
                     const active = mediaPoster === p.poster;
                     return (
                       <button
                         key={p.label}
                         type="button"
-                        className={`kadm-news-art-tile${active ? " is-active" : ""}`}
+                        className={`kadm-blog-art-tile${active ? " is-active" : ""}`}
                         onClick={() => {
                           setMediaPoster(p.poster);
                           setMediaVideo(p.video);
@@ -841,7 +951,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                 <select
                   className="kadm-select"
                   value={cardTheme}
-                  onChange={(e) => setCardTheme(e.target.value as NewsCardTheme)}
+                  onChange={(e) => setCardTheme(e.target.value as BlogCardTheme)}
                 >
                   {THEMES.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -884,7 +994,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                     className={`kadm-btn kadm-btn--xs ${ctaUrl === "action:chat" ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
                     onClick={() => setCtaUrl("action:chat")}
                   >
-                    Open Chat
+                    Open Gamble Chat
                   </button>
                 </div>
               </label>
@@ -916,22 +1026,50 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
 
               <div className="kadm-field kadm-field--full">
                 <span className="kadm-field__label">
-                  Borderless Text Below Card (select words to turn them into highlighted links or buttons)
+                  Borderless Rich Text Below Card (format text &amp; turn any word into a referral link or button)
                 </span>
 
-                <div className="kadm-news-toolbar">
+                <div className="kadm-blog-toolbar">
                   <button
                     type="button"
                     className={`kadm-btn kadm-btn--xs ${linkBuilderOpen ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
                     onClick={openLinkBuilderFromSelection}
                   >
                     <IconLink size={13} />
-                    <span>Highlight Word as Link / Button</span>
+                    <span>Link / Button</span>
                   </button>
                   <button
                     type="button"
                     className="kadm-btn kadm-btn--secondary kadm-btn--xs"
-                    onClick={wrapSelectionBold}
+                    onClick={insertQuickEmpireDropLink}
+                    title={`Insert clickable EmpireDrop referral link (${referrals.empiredropUrl})`}
+                  >
+                    <IconExternal size={13} />
+                    <span>EmpireDrop Link</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                    onClick={insertQuickPromoToken}
+                  >
+                    <IconCopy size={13} />
+                    <span>Copy {promoCode}</span>
+                  </button>
+                  <span className="kadm-blog-toolbar__sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                    onClick={() => applyLinePrefix("### ", "Section Heading")}
+                    title="Heading (### Title)"
+                  >
+                    <IconHeading size={13} />
+                    <span>Heading</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                    onClick={() => wrapSelectionInline("**", "bold text")}
+                    title="Bold (**text**)"
                   >
                     <IconBold size={13} />
                     <span>Bold</span>
@@ -939,43 +1077,137 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                   <button
                     type="button"
                     className="kadm-btn kadm-btn--ghost kadm-btn--xs"
-                    onClick={insertQuickPromoToken}
+                    onClick={() => wrapSelectionInline("*", "italic text")}
+                    title="Italic (*text*)"
                   >
-                    <IconCopy size={13} />
-                    <span>Insert {promoCode} Copy Word</span>
+                    <IconItalic size={13} />
+                    <span>Italic</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                    onClick={() => wrapSelectionInline("==", "highlighted phrase")}
+                    title="Accent Highlight (==text==)"
+                  >
+                    <IconHighlight size={13} />
+                    <span>Highlight</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                    onClick={() => applyLinePrefix("- ", "Bullet item")}
+                    title="Bullet list (- item)"
+                  >
+                    <IconList size={13} />
+                    <span>List</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                    onClick={() => applyLinePrefix("> ", "Important callout note")}
+                    title="Callout quote (> text)"
+                  >
+                    <IconQuote size={13} />
+                    <span>Callout</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                    onClick={insertDividerBlock}
+                    title="Insert horizontal divider (---)"
+                  >
+                    <span>Divider</span>
                   </button>
                 </div>
 
                 {linkBuilderOpen && (
-                  <div className="kadm-news-link-builder">
+                  <div className="kadm-blog-link-builder">
                     <div className="kadm-form-grid">
                       <label className="kadm-field">
-                        <span className="kadm-field__label">Highlighted Word / Phrase</span>
+                        <span className="kadm-field__label">Button / Word Text</span>
                         <input
                           type="text"
                           className="kadm-input kadm-input--compact"
-                          placeholder="wager races"
+                          placeholder="EmpireDrop"
                           maxLength={120}
                           value={linkLabel}
                           onChange={(e) => setLinkLabel(e.target.value)}
                         />
                       </label>
                       <label className="kadm-field">
-                        <span className="kadm-field__label">Target URL or Site Action</span>
+                        <span className="kadm-field__label">Target URL, Referral, or Site Action</span>
                         <input
                           type="text"
                           className="kadm-input kadm-input--compact"
-                          placeholder="/leaderboards/ or action:chat or https://..."
+                          placeholder="https://empiredrop.com/c/KDEENOFF or ref:empiredrop or /leaderboards/"
                           maxLength={300}
                           value={linkTarget}
                           onChange={(e) => setLinkTarget(e.target.value)}
+                          onBlur={() => setLinkTarget((prev) => normalizeBlogTargetInput(prev))}
                         />
                       </label>
                     </div>
 
-                    <div className="kadm-news-link-groups">
-                      <div className="kadm-news-link-group">
-                        <span className="kadm-news-link-group__label">Pages</span>
+                    <div className="kadm-blog-link-groups">
+                      <div className="kadm-blog-link-group">
+                        <span className="kadm-blog-link-group__label">Button Style</span>
+                        <button
+                          type="button"
+                          className={`kadm-btn kadm-btn--xs ${!linkAsCta ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
+                          onClick={() => setLinkAsCta(false)}
+                        >
+                          Inline Word ([word](url))
+                        </button>
+                        <button
+                          type="button"
+                          className={`kadm-btn kadm-btn--xs ${linkAsCta ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
+                          onClick={() => setLinkAsCta(true)}
+                        >
+                          Filled CTA Button ([!word](url))
+                        </button>
+                      </div>
+
+                      <div className="kadm-blog-link-group">
+                        <span className="kadm-blog-link-group__label">Referrals &amp; Social</span>
+                        <button
+                          type="button"
+                          className={`kadm-btn kadm-btn--xs ${linkTarget === referrals.empiredropUrl ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
+                          onClick={() => pickReferralPreset(referrals.empiredropUrl, "EmpireDrop")}
+                        >
+                          EmpireDrop Referral
+                        </button>
+                        <button
+                          type="button"
+                          className={`kadm-btn kadm-btn--xs ${linkTarget === referrals.partnerUrl ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
+                          onClick={() => pickReferralPreset(referrals.partnerUrl, referrals.partnerName)}
+                        >
+                          {referrals.partnerName} Referral
+                        </button>
+                        <button
+                          type="button"
+                          className={`kadm-btn kadm-btn--xs ${linkTarget === "ref:empiredrop" ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
+                          onClick={() => pickReferralPreset("ref:empiredrop", "EmpireDrop")}
+                        >
+                          EmpireDrop (Auto-Sync)
+                        </button>
+                        <button
+                          type="button"
+                          className={`kadm-btn kadm-btn--xs ${linkTarget === referrals.kickUrl ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
+                          onClick={() => pickReferralPreset(referrals.kickUrl, "Kick")}
+                        >
+                          Kick Stream
+                        </button>
+                        <button
+                          type="button"
+                          className={`kadm-btn kadm-btn--xs ${linkTarget === referrals.telegramUrl ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
+                          onClick={() => pickReferralPreset(referrals.telegramUrl, "Telegram")}
+                        >
+                          Telegram
+                        </button>
+                      </div>
+
+                      <div className="kadm-blog-link-group">
+                        <span className="kadm-blog-link-group__label">Pages</span>
                         {SITE_PAGE_DESTINATIONS.map((d) => (
                           <button
                             key={d.url}
@@ -989,8 +1221,8 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                       </div>
 
                       {boards.length > 0 && (
-                        <div className="kadm-news-link-group">
-                          <span className="kadm-news-link-group__label">Leaderboards</span>
+                        <div className="kadm-blog-link-group">
+                          <span className="kadm-blog-link-group__label">Leaderboards</span>
                           {boards.map((b) => {
                             const url = `/leaderboards/${b.slug}/`;
                             return (
@@ -1008,8 +1240,8 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                       )}
 
                       {raffles.length > 0 && (
-                        <div className="kadm-news-link-group">
-                          <span className="kadm-news-link-group__label">Raffles</span>
+                        <div className="kadm-blog-link-group">
+                          <span className="kadm-blog-link-group__label">Raffles</span>
                           {raffles.map((r) => {
                             const url = `/raffles/${r.id}/`;
                             return (
@@ -1026,8 +1258,8 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                         </div>
                       )}
 
-                      <div className="kadm-news-link-group">
-                        <span className="kadm-news-link-group__label">Buttons</span>
+                      <div className="kadm-blog-link-group">
+                        <span className="kadm-blog-link-group__label">Actions</span>
                         {actionDestinations.map((d) => (
                           <button
                             key={d.url}
@@ -1055,7 +1287,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                         onClick={insertHighlightedLink}
                       >
                         <IconCheck size={13} />
-                        <span>Apply Highlighted Link</span>
+                        <span>Apply Link / Button</span>
                       </button>
                     </div>
                   </div>
@@ -1064,24 +1296,24 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                 <textarea
                   ref={textareaRef}
                   className="kadm-textarea"
-                  rows={5}
+                  rows={6}
                   maxLength={4000}
-                  placeholder="Write announcement text. Select any word and click Highlight Word as Link / Button, or write [word](/leaderboards/)."
+                  placeholder="Write formatted card text. Example: Open cases on [EmpireDrop](https://empiredrop.com/c/KDEENOFF) with code [KDEENOFF](action:copy:KDEENOFF)."
                   value={footnote}
                   onChange={(e) => setFootnote(e.target.value)}
                 />
 
                 {inlineLinks.length > 0 && (
-                  <div className="kadm-news-links-list">
+                  <div className="kadm-blog-links-list">
                     <span className="kadm-mini-label">
-                      Active Highlighted Words ({inlineLinks.length})
+                      Active Links &amp; Buttons ({inlineLinks.length})
                     </span>
                     {inlineLinks.map((seg) => (
-                      <div key={`${seg.index}-${seg.start}`} className="kadm-news-link-row">
+                      <div key={`${seg.index}-${seg.start}`} className="kadm-blog-link-row">
                         <input
                           type="text"
                           className="kadm-input kadm-input--compact"
-                          aria-label="Highlighted word"
+                          aria-label="Button label"
                           value={seg.label}
                           onChange={(e) =>
                             setFootnote((prev) =>
@@ -1093,14 +1325,34 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                           type="text"
                           className="kadm-input kadm-input--compact"
                           aria-label="Link target"
-                          title={describeNewsTarget(seg.target)}
+                          title={describeBlogTarget(seg.target, referrals)}
                           value={seg.target}
                           onChange={(e) =>
                             setFootnote((prev) =>
                               replaceInlineLinkAt(prev, seg, seg.label, e.target.value),
                             )
                           }
+                          onBlur={(e) => {
+                            const normalized = normalizeBlogTargetInput(e.target.value);
+                            if (normalized !== e.target.value) {
+                              setFootnote((prev) =>
+                                replaceInlineLinkAt(prev, seg, seg.label, normalized),
+                              );
+                            }
+                          }}
                         />
+                        <button
+                          type="button"
+                          className={`kadm-btn kadm-btn--xs ${seg.cta ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
+                          title={seg.cta ? "Filled CTA Button — click to switch to inline word" : "Inline Word — click to switch to filled CTA button"}
+                          onClick={() =>
+                            setFootnote((prev) =>
+                              replaceInlineLinkAt(prev, seg, seg.label, seg.target, !seg.cta),
+                            )
+                          }
+                        >
+                          {seg.cta ? "Button" : "Word"}
+                        </button>
                         <button
                           type="button"
                           className="kadm-icon-btn"
@@ -1115,6 +1367,110 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                     ))}
                   </div>
                 )}
+
+                <aside className="kadm-blog-guide" aria-label="Button and formatting syntax guide">
+                  <div className="kadm-blog-guide__head">
+                    <IconInfo size={14} />
+                    <strong>How to Write Buttons &amp; Format Card Text</strong>
+                  </div>
+                  <div className="kadm-blog-guide__grid">
+                    <div className="kadm-blog-guide__item">
+                      <div className="kadm-blog-guide__meta">
+                        <span className="kadm-blog-guide__title">Referral Link on a Word</span>
+                        <span className="kadm-blog-guide__desc">
+                          Turns any word into a clickable external link (or use <code>ref:empiredrop</code> to auto-sync with Site Settings).
+                        </span>
+                      </div>
+                      <div className="kadm-blog-guide__sample">
+                        <code className="kadm-code">{`[EmpireDrop](${referrals.empiredropUrl})`}</code>
+                        <button
+                          type="button"
+                          className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                          onClick={() => insertTokenAtRange(`[EmpireDrop](${referrals.empiredropUrl})`)}
+                        >
+                          Insert
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="kadm-blog-guide__item">
+                      <div className="kadm-blog-guide__meta">
+                        <span className="kadm-blog-guide__title">Filled CTA Link Button</span>
+                        <span className="kadm-blog-guide__desc">
+                          Prefix with <code>!</code> after <code>[</code> to render a solid accent button instead of an inline word pill.
+                        </span>
+                      </div>
+                      <div className="kadm-blog-guide__sample">
+                        <code className="kadm-code">[!Play on EmpireDrop](ref:empiredrop)</code>
+                        <button
+                          type="button"
+                          className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                          onClick={() => insertTokenAtRange("[!Play on EmpireDrop](ref:empiredrop)")}
+                        >
+                          Insert
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="kadm-blog-guide__item">
+                      <div className="kadm-blog-guide__meta">
+                        <span className="kadm-blog-guide__title">Promo Copy Button</span>
+                        <span className="kadm-blog-guide__desc">
+                          Copies your promo code to clipboard on click.
+                        </span>
+                      </div>
+                      <div className="kadm-blog-guide__sample">
+                        <code className="kadm-code">{`[${promoCode}](action:copy:${promoCode})`}</code>
+                        <button
+                          type="button"
+                          className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                          onClick={() => insertTokenAtRange(`[${promoCode}](action:copy:${promoCode})`)}
+                        >
+                          Insert
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="kadm-blog-guide__item">
+                      <div className="kadm-blog-guide__meta">
+                        <span className="kadm-blog-guide__title">Site Pages &amp; Actions</span>
+                        <span className="kadm-blog-guide__desc">
+                          Link to <code>/leaderboards/</code>, <code>/raffles/</code>, <code>/bonuses/</code>, <code>action:chat</code>, or <code>action:login</code>.
+                        </span>
+                      </div>
+                      <div className="kadm-blog-guide__sample">
+                        <code className="kadm-code">[Gamble Chat](action:chat)</code>
+                        <button
+                          type="button"
+                          className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                          onClick={() => insertTokenAtRange("[Gamble Chat](action:chat)")}
+                        >
+                          Insert
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="kadm-blog-guide__item kadm-blog-guide__item--wide">
+                      <div className="kadm-blog-guide__meta">
+                        <span className="kadm-blog-guide__title">Rich Text Styling</span>
+                        <span className="kadm-blog-guide__desc">
+                          Use an empty line between paragraphs. Mix headings, accents, tags, lists, callouts, and dividers:
+                        </span>
+                      </div>
+                      <div className="kadm-blog-guide__tokens">
+                        <code className="kadm-code">### Heading</code>
+                        <code className="kadm-code">**bold**</code>
+                        <code className="kadm-code">*italic*</code>
+                        <code className="kadm-code">==highlight==</code>
+                        <code className="kadm-code">`TAG`</code>
+                        <code className="kadm-code">- Bullet item</code>
+                        <code className="kadm-code">1. Step item</code>
+                        <code className="kadm-code">&gt; Callout note</code>
+                        <code className="kadm-code">---</code>
+                      </div>
+                    </div>
+                  </div>
+                </aside>
               </div>
 
               <label className="kadm-field">
@@ -1149,36 +1505,37 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
               </div>
             </div>
 
-            <div className="kadm-news-preview">
+            <div className="kadm-blog-preview">
               <span className="kadm-mini-label">Live Card Preview</span>
-              <div className="news-entry">
-                <div className="news-card" data-card-theme={cardTheme}>
-                  <div className="news-card__media">
+              <div className="blog-entry">
+                <div className="blog-card" data-card-theme={cardTheme}>
+                  <div className="blog-card__media">
                     <img
-                      className="news-card__img"
+                      className="blog-card__img"
                       src={mediaPoster || "/img/deco/raffle-burst.webp"}
                       alt=""
                     />
                     {title.trim() && (
                       <>
-                        <div className="news-card__veil" />
-                        <div className="news-card__foot">
-                          <div className="news-card__title">{title.trim()}</div>
+                        <div className="blog-card__veil" />
+                        <div className="blog-card__foot">
+                          <div className="blog-card__title">{title.trim()}</div>
                         </div>
                       </>
                     )}
                   </div>
                 </div>
-                {(footnote.trim() || (ctaUrl.trim() && isSafeNewsTarget(ctaUrl))) && (
-                  <div className="news-note">
-                    <p className="news-note__text">
-                      <NewsRichText
+                {(footnote.trim() || (ctaUrl.trim() && isSafeBlogTarget(ctaUrl))) && (
+                  <div className="blog-note">
+                    <div className="blog-note__rich">
+                      <BlogRichText
                         text={footnote}
                         fallbackCtaLabel={ctaLabel}
                         fallbackCtaUrl={ctaUrl}
+                        referrals={referrals}
                         preview
                       />
-                    </p>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1222,13 +1579,13 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
               {loading && items.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="kadm-table__empty">
-                    Loading channel news…
+                    Loading channel blog…
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="kadm-table__empty">
-                    No news cards yet. Click &ldquo;New Card&rdquo; to create one.
+                    No blog cards yet. Click &ldquo;New Card&rdquo; to create one.
                   </td>
                 </tr>
               ) : (
@@ -1309,7 +1666,7 @@ export function NewsTab({ notify, onChanged, onOpenPublicPath }: NewsTabProps) {
                           <button
                             type="button"
                             className="kadm-icon-btn"
-                            title={item.hidden ? "Show on /news/" : "Hide from /news/"}
+                            title={item.hidden ? "Show on /blog/" : "Hide from /blog/"}
                             disabled={busy}
                             onClick={() => void toggleFlag(item, "hidden")}
                           >

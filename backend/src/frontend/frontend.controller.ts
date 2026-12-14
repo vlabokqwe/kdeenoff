@@ -24,7 +24,7 @@ const KNOWN_PUBLIC_SLASHLESS = new Set([
   "/leaderboards",
   "/account",
   "/bonuses",
-  "/news",
+  "/blog",
 ]);
 
 const KNOWN_PUBLIC_WITH_SLASH = new Set([
@@ -33,7 +33,7 @@ const KNOWN_PUBLIC_WITH_SLASH = new Set([
   "/leaderboards/",
   "/account/",
   "/bonuses/",
-  "/news/",
+  "/blog/",
 ]);
 
 function isKnownSlashlessPublicRoute(pathname: string): boolean {
@@ -220,6 +220,12 @@ export class FrontendController {
         serveStaticFile(res, staticFile, pathname.startsWith("/assets/"));
         return;
       }
+    }
+
+    // Redirect legacy /news and /news/ to /blog/
+    if (pathname === "/news" || pathname === "/news/") {
+      send(res, redirect(`/blog/${search}`, {}, 301));
+      return;
     }
 
     // Known SPA routes without trailing slash -> 301 redirect to trailing slash version

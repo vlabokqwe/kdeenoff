@@ -20,11 +20,11 @@ import {
 import { BOARD_SLUG_ROUTE_RE, ROUTE_ID_RE } from "../backend/src/common/validation";
 import { AppConfig } from "../backend/src/config/app-config";
 import { DevAccountService } from "../backend/src/dev-account/dev-account.service";
-import { FollowersChatService } from "../backend/src/followers-chat/followers-chat.service";
+import { GambleChatService } from "../backend/src/gamble-chat/gamble-chat.service";
 import { KickService } from "../backend/src/kick/kick.service";
 import { normalizeKickHandle } from "../backend/src/leaderboards/lb-avatar";
 import { LeaderboardsService } from "../backend/src/leaderboards/leaderboards.service";
-import { NewsService } from "../backend/src/news/news.service";
+import { BlogService } from "../backend/src/blog/blog.service";
 import { PartnerSyncService } from "../backend/src/partner-sync/partner-sync.service";
 import { RafflesService } from "../backend/src/raffles/raffles.service";
 import { SessionService } from "../backend/src/session/session.service";
@@ -51,7 +51,7 @@ const KNOWN_PUBLIC_SLASHLESS = new Set([
   "/leaderboards",
   "/account",
   "/bonuses",
-  "/news",
+  "/blog",
 ]);
 
 const KNOWN_PUBLIC_WITH_SLASH = new Set([
@@ -60,7 +60,7 @@ const KNOWN_PUBLIC_WITH_SLASH = new Set([
   "/leaderboards/",
   "/account/",
   "/bonuses/",
-  "/news/",
+  "/blog/",
 ]);
 
 function isKnownSlashlessPublicRoute(pathname: string): boolean {
@@ -113,8 +113,8 @@ function buildServices(env: WorkerEnv) {
   const kick = new KickService(config, access, db, session);
   const account = new AccountService(config, access, db, session);
   const devAccount = new DevAccountService(config, access, db, session);
-  const news = new NewsService(db, audit);
-  const followersChat = new FollowersChatService(db, session, access, audit);
+  const blog = new BlogService(db, audit);
+  const gambleChat = new GambleChatService(db, session, access, audit);
   const admin = new AdminService(
     db,
     audit,
@@ -122,8 +122,8 @@ function buildServices(env: WorkerEnv) {
     wagerGrowth,
     raffles,
     partnerSync,
-    news,
-    followersChat,
+    blog,
+    gambleChat,
   );
 
   return {
@@ -139,8 +139,8 @@ function buildServices(env: WorkerEnv) {
     kick,
     account,
     devAccount,
-    news,
-    followersChat,
+    blog,
+    gambleChat,
     admin,
   };
 }
@@ -417,34 +417,34 @@ export default {
           return toWebResponse(await services.devAccount.handleDevAccount(req), method);
         }
 
-        // /api/news
-        if (cleanApi === "/api/news") {
+        // /api/blog
+        if (cleanApi === "/api/blog" || cleanApi === "/api/news") {
           if (method !== "GET" && method !== "HEAD") {
             return toWebResponse(methodNotAllowed(req.method), method);
           }
-          return toWebResponse(await services.news.handlePublicNews(), method);
+          return toWebResponse(await services.blog.handlePublicBlog(), method);
         }
-        const newsMediaMatch = /^\/api\/news\/media\/([^/]+)$/.exec(cleanApi);
-        if (newsMediaMatch) {
-          const id = safeDecodeSegment(newsMediaMatch[1]);
+        const blogMediaMatch = /^\/api\/(?:blog|news)\/media\/([^/]+)$/.exec(cleanApi);
+        if (blogMediaMatch) {
+          const id = safeDecodeSegment(blogMediaMatch[1]);
           if (!id) return toWebResponse(notFound(), method);
           if (method !== "GET" && method !== "HEAD") {
             return toWebResponse(methodNotAllowed(req.method), method);
           }
-          return toWebResponse(await services.news.handlePublicMedia(id, method), method);
+          return toWebResponse(await services.blog.handlePublicMedia(id, method), method);
         }
 
-        // /api/chat/followers
-        if (cleanApi === "/api/chat/followers") {
+        // /api/chat/gamble
+        if (cleanApi === "/api/chat/gamble") {
           if (method === "GET" || method === "HEAD") {
-            return toWebResponse(await services.followersChat.handleGetChat(req), method);
+            return toWebResponse(await services.gambleChat.handleGetChat(req), method);
           }
           if (method === "POST") {
-            return toWebResponse(await services.followersChat.handlePostMessage(req), method);
+            return toWebResponse(await services.gambleChat.handlePostMessage(req), method);
           }
           return toWebResponse(methodNotAllowed(req.method), method);
         }
-        const chatMsgMatch = /^\/api\/chat\/followers\/([^/]+)$/.exec(cleanApi);
+        const chatMsgMatch = /^\/api\/chat\/gamble\/([^/]+)$/.exec(cleanApi);
         if (chatMsgMatch) {
           const id = safeDecodeSegment(chatMsgMatch[1]);
           if (!id) return toWebResponse(notFound(), method);
@@ -463,11 +463,11 @@ export default {
           if (!verifySameOrigin(req)) return toWebResponse(forbidden("origin"), method);
           if (method === "PATCH") {
             return toWebResponse(
-              await services.followersChat.handlePublicModerateUpdate(req, id, gate.actor),
+              await services.gambleChat.handlePublicModerateUpdate(req, id, gate.actor),
               method,
             );
           }
-          return toWebResponse(await services.followersChat.handlePublicAdminDelete(id, gate.actor), method);
+          return toWebResponse(await services.gambleChat.handlePublicAdminDelete(id, gate.actor), method);
         }
 
         return toWebResponse(notFound(), method);
@@ -518,6 +518,10 @@ export default {
           pathname.startsWith("/assets/"),
         );
         if (staticRes) return staticRes;
+      }
+
+      if (pathname === "/news" || pathname === "/news/") {
+        return toWebResponse(redirect(`/blog/${search}`, {}, 301), method);
       }
 
       if (isKnownSlashlessPublicRoute(pathname)) {

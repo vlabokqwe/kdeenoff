@@ -2,7 +2,7 @@ export type AdminPermission =
   | "overview"
   | "leaderboards"
   | "raffles"
-  | "news"
+  | "blog"
   | "chat_moderate"
   | "chat_studio"
   | "users"
@@ -24,21 +24,21 @@ export const PERMISSION_CATALOG: readonly PermissionCatalogItem[] = [
   },
   {
     key: "chat_moderate",
-    label: "Edit & Moderate Chat",
+    label: "Edit & Moderate Gamble Chat",
     description:
-      "Edit message text, pin/unpin, and delete messages in Followers Chat, plus bypass chat wager and read-only lock gates.",
+      "Edit message text, pin/unpin, and delete messages in Gamble Chat, plus bypass chat wager and read-only lock gates.",
   },
   {
     key: "chat_studio",
-    label: "Chat Studio & Bridge Settings",
+    label: "Gamble Chat Studio & Settings",
     description:
-      "Send messages as Discord/Site personas, manage personas, clear chat history, and edit wager-gate & lock settings.",
+      "Send messages as personas, manage personas, clear chat history, and edit Gamble Chat wager-gate & lock settings.",
   },
   {
-    key: "news",
-    label: "Channel News Studio",
+    key: "blog",
+    label: "Channel Blog Studio",
     description:
-      "Publish, edit, reorder, and hide news cards, upload media, and edit the /news/ page header.",
+      "Publish, edit, reorder, and hide blog cards, upload media, and edit the /blog/ page header.",
   },
   {
     key: "leaderboards",
@@ -50,7 +50,7 @@ export const PERMISSION_CATALOG: readonly PermissionCatalogItem[] = [
     key: "users",
     label: "Users & Chat Access",
     description:
-      "Inspect community accounts, grant manual chat access or mute users in Followers Chat, update partner usernames, and revoke sessions.",
+      "Inspect community accounts, grant manual chat access or mute users in Gamble Chat, update partner usernames, and revoke sessions.",
   },
   {
     key: "settings",
@@ -136,7 +136,8 @@ export function parsePermissionsList(raw: unknown): AdminPermission[] {
   }
   const selected = new Set<string>();
   for (const item of list) {
-    const key = String(item ?? "").trim();
+    const rawKey = String(item ?? "").trim();
+    const key = rawKey === "news" ? "blog" : rawKey;
     if (PERMISSION_SET.has(key)) selected.add(key);
   }
   return ALL_ADMIN_PERMISSIONS.filter((p) => selected.has(p));

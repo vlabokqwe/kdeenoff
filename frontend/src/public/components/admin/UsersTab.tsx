@@ -187,7 +187,7 @@ export function UsersTab({
       }
       await loadUsers();
       onChanged();
-      notify("Updated followers chat access", "success");
+      notify("Updated Gamble Chat access", "success");
     } catch (err) {
       notify(`Chat access update failed: ${errorCode(err)}`, "error");
     } finally {
@@ -400,10 +400,10 @@ export function UsersTab({
                                       style={
                                         customColor
                                           ? {
-                                              color: customColor,
-                                              border: `1px solid ${customColor}44`,
-                                              background: `${customColor}1a`,
-                                            }
+                                            color: customColor,
+                                            border: `1px solid ${customColor}44`,
+                                            background: `${customColor}1a`,
+                                          }
                                           : undefined
                                       }
                                     >
@@ -562,10 +562,10 @@ export function UsersTab({
                     {(roles.length > 0
                       ? roles
                       : [
-                          { slug: "player", name: "Player", description: "", badge: "", color: "", permissions: [], isSystem: true, isLocked: true, sortOrder: 0 },
-                          { slug: "streamer", name: "Streamer", description: "", badge: "STREAMER", color: "#53FC18", permissions: ["raffles"], isSystem: true, isLocked: false, sortOrder: 10 },
-                          { slug: "admin", name: "Admin", description: "", badge: "HOST", color: "#F59E0B", permissions: [], isSystem: true, isLocked: true, sortOrder: 999 },
-                        ]
+                        { slug: "player", name: "Player", description: "", badge: "", color: "", permissions: [], isSystem: true, isLocked: true, sortOrder: 0 },
+                        { slug: "streamer", name: "Streamer", description: "", badge: "STREAMER", color: "#53FC18", permissions: ["raffles"], isSystem: true, isLocked: false, sortOrder: 10 },
+                        { slug: "admin", name: "Admin", description: "", badge: "HOST", color: "#F59E0B", permissions: [], isSystem: true, isLocked: true, sortOrder: 999 },
+                      ]
                     ).map((roleDef) => {
                       const active = (detail.user.role || "player") === roleDef.slug;
                       return (
@@ -615,11 +615,11 @@ export function UsersTab({
                   })()}
                 </div>
 
-                {/* Followers Chat Access */}
+                {/* Gamble Chat Access */}
                 <div className="kadm-subpanel">
                   <div className="kadm-subpanel__head">
                     <strong>
-                      <IconShield size={14} /> Followers Chat Access
+                      <IconShield size={14} /> Gamble Chat Access
                     </strong>
                     {(detail.user.wagered_cents || 0) > 0 && (
                       <span className="kadm-badge kadm-badge--live">
@@ -678,7 +678,7 @@ export function UsersTab({
                           })
                         }
                       />
-                      <span>Mute in Followers Chat</span>
+                      <span>Mute in Gamble Chat</span>
                     </label>
                   </div>
                 </div>

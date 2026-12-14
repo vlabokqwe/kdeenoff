@@ -26,7 +26,7 @@
   <link rel="preload" href="/fonts/rubik-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/img/brand/mark-muzzle.png" as="image" type="image/png">
   <link rel="stylesheet" href="/css/fonts.css">
-  <link rel="stylesheet" href="/css/main.css?v=163">
+  <link rel="stylesheet" href="/css/main.css?v=164">
   <link rel="stylesheet" href="/css/raffles-live.css?v=9">
 </head>
 
@@ -41,7 +41,7 @@
       else if (/^\/raffles\/\d+\/?$/.test(path)) page = "site--raffle-detail";
       else if (/^\/cases\/?$/.test(path)) page = "site--raffles site--cases";
       else if (/^\/bonuses\/?$/.test(path)) page = "site--bonuses";
-      else if (/^\/news\/?$/.test(path)) page = "site--news";
+      else if (/^\/(?:blog|news)\/?$/.test(path)) page = "site--blog";
       else if (/^\/account\/?$/.test(path)) page = "site--account";
       else if (/^\/leaderboards(?:\/(?:[a-z0-9][a-z0-9-]{0,38}[a-z0-9]\/?)?)?$/.test(path)) page = "site--board";
       if (page) document.body.className += " " + page;

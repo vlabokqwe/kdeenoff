@@ -1,7 +1,7 @@
 /**
- * Channel News public read + admin CRUD.
- *   GET /api/news -> visible channel news cards + footnotes
- *   /api/admin/news/* -> admin management
+ * Channel Blog public read + admin CRUD.
+ *   GET /api/blog -> visible channel blog cards + footnotes
+ *   /api/admin/blog/* -> admin management
  */
 import { Injectable } from "@nestjs/common";
 import type { Request } from "express";
@@ -17,16 +17,25 @@ import {
 import { asBool, asInt, asTrimmed } from "../common/validation";
 import { DatabaseService, type Row } from "../database/database.service";
 
-export type NewsCardTheme = "indigo" | "coral" | "sky" | "moss" | "amber" | "dark";
+export type BlogCardTheme = "indigo" | "coral" | "sky" | "moss" | "amber" | "dark";
 
-export interface NewsPageSettings {
+export interface BlogPageSettings {
   title: string;
   accent: string;
   subtitle: string;
   columns: 1 | 2 | 3;
 }
 
-const VALID_THEMES = new Set<NewsCardTheme>([
+export interface BlogReferralLinks {
+  promoCode: string;
+  partnerName: string;
+  partnerUrl: string;
+  empiredropUrl: string;
+  kickUrl: string;
+  telegramUrl: string;
+}
+
+const VALID_THEMES = new Set<BlogCardTheme>([
   "indigo",
   "coral",
   "sky",
@@ -38,16 +47,26 @@ const VALID_THEMES = new Set<NewsCardTheme>([
 const DEFAULT_POSTER = "/img/deco/raffle-burst.webp";
 const DEFAULT_VIDEO = "/img/deco/raffle-burst.mp4";
 const ACTION_TARGET_RE = /^action:(chat|login|register|menu|copy(?::[A-Za-z0-9_-]{1,32})?)$/i;
+const REF_TARGET_RE = /^ref:(empiredrop|partner|500|stake|kick|telegram)$/i;
 const MEDIA_DATA_URL_RE = /^data:(image\/(?:webp|png|jpeg|gif));base64,([A-Za-z0-9+/=]+)$/;
 const MAX_MEDIA_BYTES = 380 * 1024;
+
+const DEFAULT_REFERRALS: BlogReferralLinks = {
+  promoCode: "KDEENOFF",
+  partnerName: "500 Casino",
+  partnerUrl: "https://stake.com/?c=KDEENOFF",
+  empiredropUrl: "https://empiredrop.com/c/KDEENOFF",
+  kickUrl: "https://kick.com/kdeenoff",
+  telegramUrl: "https://t.me/kdeenoff",
+};
 
 function clip(value: unknown, max: number): string {
   const s = asTrimmed(value);
   return s.length > max ? s.slice(0, max) : s;
 }
 
-function normalizeTheme(raw: unknown): NewsCardTheme {
-  const s = asTrimmed(raw).toLowerCase() as NewsCardTheme;
+function normalizeTheme(raw: unknown): BlogCardTheme {
+  const s = asTrimmed(raw).toLowerCase() as BlogCardTheme;
   return VALID_THEMES.has(s) ? s : "indigo";
 }
 
@@ -71,6 +90,7 @@ function safeCtaUrl(raw: unknown): string | null {
   if (s.startsWith("/") && !s.startsWith("//")) return s;
   if (/^https?:\/\//i.test(s)) return s;
   if (ACTION_TARGET_RE.test(s)) return s;
+  if (REF_TARGET_RE.test(s)) return s;
   return null;
 }
 
@@ -102,13 +122,13 @@ function matchesImageMagic(mime: string, buf: Buffer): boolean {
   return false;
 }
 
-function parseNewsId(seg: unknown): number | null {
+function parseBlogId(seg: unknown): number | null {
   if (!/^\d+$/.test(String(seg || ""))) return null;
   const n = Number(seg);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
-function mapNewsRow(row: Row) {
+function mapBlogRow(row: Row) {
   return {
     id: Number(row.id),
     title: String(row.title ?? ""),
@@ -129,49 +149,73 @@ function mapNewsRow(row: Row) {
 }
 
 @Injectable()
-export class NewsService {
+export class BlogService {
   constructor(
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
   ) {}
 
-  private async loadNewsSettings(): Promise<NewsPageSettings> {
+  private async loadBlogSettings(): Promise<BlogPageSettings> {
     const rows = await this.db.all<{ key: string; value: string }>(
       `SELECT key, value FROM site_settings
-       WHERE key IN ('news_page_title', 'news_page_accent', 'news_page_subtitle', 'news_grid_cols')`,
+       WHERE key IN ('blog_page_title', 'blog_page_accent', 'blog_page_subtitle', 'blog_grid_cols')`,
     );
     const map = new Map<string, string>();
     for (const r of rows) {
       map.set(String(r.key), String(r.value ?? ""));
     }
     return {
-      title: map.has("news_page_title") ? clip(map.get("news_page_title"), 80) : "Channel",
-      accent: map.has("news_page_accent") ? clip(map.get("news_page_accent"), 80) : "news",
-      subtitle: map.has("news_page_subtitle") ? clip(map.get("news_page_subtitle"), 240) : "",
-      columns: normalizeColumns(map.get("news_grid_cols")),
+      title: map.has("blog_page_title") ? clip(map.get("blog_page_title"), 80) : "Channel",
+      accent: map.has("blog_page_accent") ? clip(map.get("blog_page_accent"), 80) : "blog",
+      subtitle: map.has("blog_page_subtitle") ? clip(map.get("blog_page_subtitle"), 240) : "",
+      columns: normalizeColumns(map.get("blog_grid_cols")),
     };
   }
 
-  async handlePublicNews(): Promise<HttpResult> {
-    const [rows, settings] = await Promise.all([
+  private async loadReferralLinks(): Promise<BlogReferralLinks> {
+    const rows = await this.db.all<{ key: string; value: string }>(
+      `SELECT key, value FROM site_settings
+       WHERE key IN ('promo_code', 'partner_name', 'partner_signup_url', 'empiredrop_signup_url', 'kick_url', 'telegram_url')`,
+    );
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      map.set(String(r.key), String(r.value ?? ""));
+    }
+    const pickHttpUrl = (key: string, fallback: string) => {
+      const val = clip(map.get(key), 300);
+      return /^https?:\/\//i.test(val) ? val : fallback;
+    };
+    return {
+      promoCode: clip(map.get("promo_code"), 40) || DEFAULT_REFERRALS.promoCode,
+      partnerName: clip(map.get("partner_name"), 80) || DEFAULT_REFERRALS.partnerName,
+      partnerUrl: pickHttpUrl("partner_signup_url", DEFAULT_REFERRALS.partnerUrl),
+      empiredropUrl: pickHttpUrl("empiredrop_signup_url", DEFAULT_REFERRALS.empiredropUrl),
+      kickUrl: pickHttpUrl("kick_url", DEFAULT_REFERRALS.kickUrl),
+      telegramUrl: pickHttpUrl("telegram_url", DEFAULT_REFERRALS.telegramUrl),
+    };
+  }
+
+  async handlePublicBlog(): Promise<HttpResult> {
+    const [rows, settings, referrals] = await Promise.all([
       this.db.all<Row>(
         `SELECT id, title, badge, card_theme, media_poster, media_video,
                 footnote, cta_label, cta_url, pinned, hidden, sort_order,
                 published_at, created_at, updated_at
-         FROM channel_news
+         FROM channel_blog
          WHERE hidden = 0
          ORDER BY pinned DESC, sort_order ASC, published_at DESC, id DESC`,
       ),
-      this.loadNewsSettings(),
+      this.loadBlogSettings(),
+      this.loadReferralLinks(),
     ]);
-    return jsonResponse({ news: rows.map(mapNewsRow), settings });
+    return jsonResponse({ blog: rows.map(mapBlogRow), settings, referrals });
   }
 
   async handlePublicMedia(idSeg: string, method: string): Promise<HttpResult> {
-    const id = parseNewsId(idSeg);
+    const id = parseBlogId(idSeg);
     if (!id) return notFound("Media not found");
     const row = await this.db.first<{ mime: string; data: unknown }>(
-      `SELECT mime, data FROM channel_news_media WHERE id = ?`,
+      `SELECT mime, data FROM channel_blog_media WHERE id = ?`,
       id,
     );
     const rawData: unknown = row?.data;
@@ -195,28 +239,29 @@ export class NewsService {
     };
   }
 
-  async handleAdminNews(
+  async handleAdminBlog(
     req: Request,
     segs: string[],
     m: string,
     actor: Actor,
   ): Promise<HttpResult> {
     if (segs.length === 0 && m === "GET") {
-      const [rows, settings] = await Promise.all([
+      const [rows, settings, referrals] = await Promise.all([
         this.db.all<Row>(
-          `SELECT * FROM channel_news
+          `SELECT * FROM channel_blog
            ORDER BY pinned DESC, sort_order ASC, published_at DESC, id DESC`,
         ),
-        this.loadNewsSettings(),
+        this.loadBlogSettings(),
+        this.loadReferralLinks(),
       ]);
-      return jsonResponse({ news: rows.map(mapNewsRow), settings });
+      return jsonResponse({ blog: rows.map(mapBlogRow), settings, referrals });
     }
 
     if (segs.length === 1 && segs[0] === "settings") {
       if (m !== "PUT" && m !== "POST") return methodNotAllowed(req.method);
       const body = await readBody(req);
       if (!body || typeof body !== "object") return badRequest("Invalid payload");
-      const settings: NewsPageSettings = {
+      const settings: BlogPageSettings = {
         title: clip(body.title, 80),
         accent: clip(body.accent, 80),
         subtitle: clip(body.subtitle, 240),
@@ -227,33 +272,33 @@ export class NewsService {
         this.db.stmt(
           `INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)
            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-          "news_page_title",
+          "blog_page_title",
           settings.title,
           now,
         ),
         this.db.stmt(
           `INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)
            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-          "news_page_accent",
+          "blog_page_accent",
           settings.accent,
           now,
         ),
         this.db.stmt(
           `INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)
            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-          "news_page_subtitle",
+          "blog_page_subtitle",
           settings.subtitle,
           now,
         ),
         this.db.stmt(
           `INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)
            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-          "news_grid_cols",
+          "blog_grid_cols",
           String(settings.columns),
           now,
         ),
       ]);
-      await this.audit.audit(actor, "news.settings", "page", settings);
+      await this.audit.audit(actor, "blog.settings", "page", settings);
       return jsonResponse({ ok: true, settings });
     }
 
@@ -265,7 +310,7 @@ export class NewsService {
       const ids: number[] = [];
       const seen = new Set<number>();
       for (const item of rawIds) {
-        const id = parseNewsId(item);
+        const id = parseBlogId(item);
         if (!id) return badRequest("Invalid card id in reorder list");
         if (!seen.has(id)) {
           seen.add(id);
@@ -277,7 +322,7 @@ export class NewsService {
         await this.db.batch(
           ids.map((id, idx) =>
             this.db.stmt(
-              `UPDATE channel_news SET sort_order = ?, updated_at = ? WHERE id = ?`,
+              `UPDATE channel_blog SET sort_order = ?, updated_at = ? WHERE id = ?`,
               idx,
               now,
               id,
@@ -285,7 +330,7 @@ export class NewsService {
           ),
         );
       }
-      await this.audit.audit(actor, "news.reorder", "all", { count: ids.length });
+      await this.audit.audit(actor, "blog.reorder", "all", { count: ids.length });
       return jsonResponse({ ok: true });
     }
 
@@ -307,14 +352,14 @@ export class NewsService {
       }
       const now = Date.now();
       const res = await this.db.run(
-        `INSERT INTO channel_news_media (mime, data, created_at) VALUES (?, ?, ?)`,
+        `INSERT INTO channel_blog_media (mime, data, created_at) VALUES (?, ?, ?)`,
         mime,
         buf,
         now,
       );
       const id = Number(res.lastRowId);
-      const url = `/api/news/media/${id}`;
-      await this.audit.audit(actor, "news.media_upload", String(id), { mime, bytes: buf.length });
+      const url = `/api/blog/media/${id}`;
+      await this.audit.audit(actor, "blog.media_upload", String(id), { mime, bytes: buf.length });
       return jsonResponse({ ok: true, id, url });
     }
 
@@ -326,7 +371,7 @@ export class NewsService {
 
       const now = Date.now();
       const res = await this.db.run(
-        `INSERT INTO channel_news (
+        `INSERT INTO channel_blog (
            title, badge, card_theme, media_poster, media_video,
            footnote, cta_label, cta_url, pinned, hidden, sort_order,
            published_at, created_at, updated_at
@@ -347,18 +392,18 @@ export class NewsService {
         now,
       );
       const id = Number(res.lastRowId);
-      const row = await this.db.first<Row>(`SELECT * FROM channel_news WHERE id = ?`, id);
-      await this.audit.audit(actor, "news.create", String(id), { title: parsed.title });
-      return jsonResponse({ ok: true, item: row ? mapNewsRow(row) : null });
+      const row = await this.db.first<Row>(`SELECT * FROM channel_blog WHERE id = ?`, id);
+      await this.audit.audit(actor, "blog.create", String(id), { title: parsed.title });
+      return jsonResponse({ ok: true, item: row ? mapBlogRow(row) : null });
     }
 
     if (segs.length === 1) {
-      const id = parseNewsId(segs[0]);
-      if (!id) return notFound("News item not found");
+      const id = parseBlogId(segs[0]);
+      if (!id) return notFound("Blog item not found");
 
       if (m === "PUT" || m === "PATCH") {
-        const current = await this.db.first<Row>(`SELECT * FROM channel_news WHERE id = ?`, id);
-        if (!current) return notFound("News item not found");
+        const current = await this.db.first<Row>(`SELECT * FROM channel_blog WHERE id = ?`, id);
+        if (!current) return notFound("Blog item not found");
 
         const body = await readBody(req);
         if (!body) return badRequest("Invalid payload");
@@ -367,7 +412,7 @@ export class NewsService {
 
         const now = Date.now();
         await this.db.run(
-          `UPDATE channel_news
+          `UPDATE channel_blog
            SET title = ?, badge = ?, card_theme = ?, media_poster = ?, media_video = ?,
                footnote = ?, cta_label = ?, cta_url = ?, pinned = ?, hidden = ?,
                sort_order = ?, published_at = ?, updated_at = ?
@@ -387,16 +432,16 @@ export class NewsService {
           now,
           id,
         );
-        const row = await this.db.first<Row>(`SELECT * FROM channel_news WHERE id = ?`, id);
-        await this.audit.audit(actor, "news.update", String(id), { title: parsed.title });
-        return jsonResponse({ ok: true, item: row ? mapNewsRow(row) : null });
+        const row = await this.db.first<Row>(`SELECT * FROM channel_blog WHERE id = ?`, id);
+        await this.audit.audit(actor, "blog.update", String(id), { title: parsed.title });
+        return jsonResponse({ ok: true, item: row ? mapBlogRow(row) : null });
       }
 
       if (m === "DELETE") {
-        const current = await this.db.first<Row>(`SELECT id, title FROM channel_news WHERE id = ?`, id);
-        if (!current) return notFound("News item not found");
-        await this.db.run(`DELETE FROM channel_news WHERE id = ?`, id);
-        await this.audit.audit(actor, "news.delete", String(id), {
+        const current = await this.db.first<Row>(`SELECT id, title FROM channel_blog WHERE id = ?`, id);
+        if (!current) return notFound("Blog item not found");
+        await this.db.run(`DELETE FROM channel_blog WHERE id = ?`, id);
+        await this.audit.audit(actor, "blog.delete", String(id), {
           title: String(current.title || ""),
         });
         return jsonResponse({ ok: true });
@@ -416,7 +461,7 @@ export class NewsService {
     | {
         title: string;
         badge: string;
-        cardTheme: NewsCardTheme;
+        cardTheme: BlogCardTheme;
         mediaPoster: string;
         mediaVideo: string;
         footnote: string;
@@ -463,7 +508,7 @@ export class NewsService {
     );
     const ctaUrl = safeCtaUrl(body.cta_url !== undefined ? body.cta_url : current?.cta_url ?? "");
     if (ctaUrl === null) {
-      return { error: "CTA URL must be a relative path (/...), http(s):// URL, or action:..." };
+      return { error: "CTA URL must be a relative path (/...), http(s):// URL, action:..., or ref:..." };
     }
 
     const pinnedFlag =

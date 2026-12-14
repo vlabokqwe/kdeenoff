@@ -17,7 +17,7 @@ type AuditDomain =
   | "leaderboards"
   | "players"
   | "raffles"
-  | "news"
+  | "blog"
   | "chat"
   | "users"
   | "roles"
@@ -88,7 +88,7 @@ export function AuditLogTab({ notify }: AuditLogTabProps) {
               ["leaderboards", "Races & Spots"],
               ["players", "Players"],
               ["raffles", "Raffles"],
-              ["news", "News"],
+              ["blog", "Blog"],
               ["chat", "Chat"],
               ["users", "Users"],
               ["roles", "Roles"],

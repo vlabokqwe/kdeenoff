@@ -11,10 +11,10 @@ import { kickColor, renderKickContent } from "../lib/chatFormat";
 import { safeAvatar } from "../lib/format";
 import {
   hasAdminPermission,
-  type FollowersChatEligibility,
-  type FollowersChatMessage,
-  type FollowersChatResponse,
-  type FollowersChatSettings,
+  type GambleChatEligibility,
+  type GambleChatMessage,
+  type GambleChatResponse,
+  type GambleChatSettings,
 } from "../lib/types";
 import { useSession } from "../state/session";
 import { useUi } from "../state/ui";
@@ -80,16 +80,25 @@ function formatUsdCents(cents: number): string {
     : `$${dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export function DiscordMark({ size = 14 }: { size?: number }) {
+export function GambleChatIcon({ size = 14 }: { size?: number }) {
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 24 24"
-      fill="currentColor"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2.1}
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994.021-.041.001-.09-.041-.106a13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
+      <rect x={3} y={3} width={18} height={18} rx={3.5} />
+      <circle cx={8.5} cy={8.5} r={1.25} fill="currentColor" stroke="none" />
+      <circle cx={15.5} cy={8.5} r={1.25} fill="currentColor" stroke="none" />
+      <circle cx={12} cy={12} r={1.25} fill="currentColor" stroke="none" />
+      <circle cx={8.5} cy={15.5} r={1.25} fill="currentColor" stroke="none" />
+      <circle cx={15.5} cy={15.5} r={1.25} fill="currentColor" stroke="none" />
     </svg>
   );
 }
@@ -142,24 +151,24 @@ function TrashMiniIcon() {
 const SEND_ERRORS: Record<string, string> = {
   slow_down: "Slow down a moment before sending again.",
   empty: "Enter a message first.",
-  not_signed_in: "Sign in to post in Followers Chat.",
+  not_signed_in: "Sign in to post in Gamble Chat.",
   no_partner_username: "Save your partner username in Account Settings first.",
   insufficient_wager: "Play under the channel code to unlock chat.",
-  chat_locked: "Followers Chat is temporarily read-only.",
-  muted: "Your account is muted in Followers Chat.",
+  chat_locked: "Gamble Chat is temporarily read-only.",
+  muted: "Your account is muted in Gamble Chat.",
 };
 
-interface FollowersChatPanelProps {
+interface GambleChatPanelProps {
   active: boolean;
   chatOpen: boolean;
   onUnreadChange: (hasUnread: boolean) => void;
 }
 
-export function FollowersChatPanel({
+export function GambleChatPanel({
   active,
   chatOpen,
   onUnreadChange,
-}: FollowersChatPanelProps) {
+}: GambleChatPanelProps) {
   const { account, signedIn, accountRev } = useSession();
   const { dataRev, openAuthModal, openAdmin } = useUi();
   const canModerateChat = Boolean(
@@ -168,12 +177,10 @@ export function FollowersChatPanel({
         hasAdminPermission(account, "chat_studio")),
   );
 
-  const [messages, setMessages] = useState<FollowersChatMessage[]>([]);
-  const [pinnedMessage, setPinnedMessage] = useState<FollowersChatMessage | null>(null);
-  const [eligibility, setEligibility] = useState<FollowersChatEligibility | null>(null);
-  const [settings, setSettings] = useState<FollowersChatSettings>({
-    discordLabel: "#followers-chat",
-    discordUrl: "",
+  const [messages, setMessages] = useState<GambleChatMessage[]>([]);
+  const [pinnedMessage, setPinnedMessage] = useState<GambleChatMessage | null>(null);
+  const [eligibility, setEligibility] = useState<GambleChatEligibility | null>(null);
+  const [settings, setSettings] = useState<GambleChatSettings>({
     locked: false,
     minWageredCents: 1,
   });
@@ -203,7 +210,7 @@ export function FollowersChatPanel({
   const loadChat = useCallback(
     async (signal?: AbortSignal) => {
       try {
-        const res = await getJson<FollowersChatResponse>("/api/chat/followers", {
+        const res = await getJson<GambleChatResponse>("/api/chat/gamble", {
           cache: "no-store",
           signal,
         });
@@ -287,8 +294,8 @@ export function FollowersChatPanel({
     setSending(true);
     setSendError("");
     try {
-      const res = await postJson<{ ok?: boolean; message?: FollowersChatMessage }>(
-        "/api/chat/followers",
+      const res = await postJson<{ ok?: boolean; message?: GambleChatMessage }>(
+        "/api/chat/gamble",
         { content: text },
       );
       setDraft("");
@@ -313,7 +320,7 @@ export function FollowersChatPanel({
 
   const handleDelete = async (id: number) => {
     try {
-      await adminApi(`/api/chat/followers/${id}`, { method: "DELETE" });
+      await adminApi(`/api/chat/gamble/${id}`, { method: "DELETE" });
       setMessages((prev) => prev.filter((m) => m.id !== id));
       if (pinnedMessage?.id === id) setPinnedMessage(null);
       if (editingId === id) {
@@ -325,11 +332,11 @@ export function FollowersChatPanel({
     }
   };
 
-  const handleTogglePin = async (msg: FollowersChatMessage) => {
+  const handleTogglePin = async (msg: GambleChatMessage) => {
     const nextPinned = msg.pinned ? 0 : 1;
     try {
-      const res = await adminApi<{ ok?: boolean; message?: FollowersChatMessage }>(
-        `/api/chat/followers/${msg.id}`,
+      const res = await adminApi<{ ok?: boolean; message?: GambleChatMessage }>(
+        `/api/chat/gamble/${msg.id}`,
         { method: "PATCH", body: { pinned: nextPinned } },
       );
       const updated = res.message || { ...msg, pinned: nextPinned };
@@ -349,7 +356,7 @@ export function FollowersChatPanel({
     }
   };
 
-  const startEditingMessage = (msg: FollowersChatMessage) => {
+  const startEditingMessage = (msg: GambleChatMessage) => {
     const iso = toLocalInputValue(msg.created_at);
     setEditingId(msg.id);
     setEditingDraft(msg.content);
@@ -381,8 +388,8 @@ export function FollowersChatPanel({
     setSavingEdit(true);
     setEditError("");
     try {
-      const res = await adminApi<{ ok?: boolean; message?: FollowersChatMessage }>(
-        `/api/chat/followers/${id}`,
+      const res = await adminApi<{ ok?: boolean; message?: GambleChatMessage }>(
+        `/api/chat/gamble/${id}`,
         { method: "PATCH", body: patchBody },
       );
       const updated = res.message;
@@ -410,49 +417,39 @@ export function FollowersChatPanel({
 
   return (
     <div
-      className="fchat-panel"
+      className="gchat-panel"
       hidden={!active}
       aria-hidden={!active || undefined}
       role="tabpanel"
-      id="followers-chat-panel"
+      id="gamble-chat-panel"
     >
-      <div className="fchat-subbar">
-        <span className="fchat-subbar__left">
-          <DiscordMark size={14} />
-          <span className="fchat-subbar__chan">{settings.discordLabel}</span>
-          <span className="fchat-subbar__sep" aria-hidden="true">·</span>
-          <span>Discord &amp; Site</span>
+      <div className="gchat-subbar">
+        <span className="gchat-subbar__left">
+          <GambleChatIcon size={14} />
+          <span className="gchat-subbar__chan">Gamble Chat</span>
+          <span className="gchat-subbar__sep" aria-hidden="true">·</span>
+          <span>{settings.locked ? "Read-only" : `Code ${promoCode}`}</span>
         </span>
-        <span className="fchat-subbar__actions">
+        <span className="gchat-subbar__actions">
           {canModerateChat && (
             <button
               type="button"
-              className="fchat-subbar__btn"
+              className="gchat-subbar__btn"
               tabIndex={chatOpen && active ? 0 : -1}
               onClick={() => openAdmin({ tab: "chat" })}
             >
               Studio
             </button>
           )}
-          {settings.discordUrl && (
-            <a
-              className="fchat-subbar__link"
-              href={settings.discordUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Join
-            </a>
-          )}
         </span>
       </div>
 
       {pinnedMessage && (
-        <div className="fchat-pinned" title={pinnedMessage.content}>
-          <span className="fchat-pinned__icon">
+        <div className="gchat-pinned" title={pinnedMessage.content}>
+          <span className="gchat-pinned__icon">
             <PinMiniIcon />
           </span>
-          <div className="fchat-pinned__body">
+          <div className="gchat-pinned__body">
             <strong>{pinnedMessage.author_name}:</strong>{" "}
             <span>{pinnedMessage.content}</span>
           </div>
@@ -461,23 +458,22 @@ export function FollowersChatPanel({
 
       <div
         ref={logRef}
-        className="kick-chat__log fchat-log"
-        id="followers-chat-log"
+        className="kick-chat__log gchat-log"
+        id="gamble-chat-log"
         tabIndex={chatOpen && active ? 0 : -1}
         onScroll={onScroll}
       >
         {loading && messages.length === 0 ? (
-          <p className="kick-chat__status">Loading followers chat…</p>
+          <p className="kick-chat__status">Loading Gamble Chat…</p>
         ) : messages.length === 0 ? (
-          <p className="kick-chat__status">No messages yet. Say hello to the community.</p>
+          <p className="kick-chat__status">No messages yet. Start the action in Gamble Chat.</p>
         ) : (
           messages.map((msg) => {
             const avatar = safeAvatar(msg.author_avatar);
             const color = kickColor(msg.author_color);
-            const isDiscord = msg.source === "discord";
             return (
-              <div key={msg.id} className="kick-chat__msg fchat-msg">
-                <div className="fchat-msg__line">
+              <div key={msg.id} className="kick-chat__msg gchat-msg">
+                <div className="gchat-msg__line">
                   {avatar && (
                     <img
                       className="kick-chat__avatar"
@@ -489,17 +485,8 @@ export function FollowersChatPanel({
                       decoding="async"
                     />
                   )}
-                  {isDiscord && (
-                    <span
-                      className="fchat-badge fchat-badge--discord"
-                      title={msg.discord_tag ? `Discord: ${msg.discord_tag}` : "Sent from Discord"}
-                    >
-                      <DiscordMark size={10} />
-                      <span>DISCORD</span>
-                    </span>
-                  )}
                   {msg.author_badge && (
-                    <span className="fchat-badge fchat-badge--role">{msg.author_badge}</span>
+                    <span className="gchat-badge gchat-badge--role">{msg.author_badge}</span>
                   )}
                   <span
                     className="kick-chat__name"
@@ -509,7 +496,7 @@ export function FollowersChatPanel({
                   </span>
                   {editingId === msg.id ? (
                     <form
-                      className="fchat-edit-form"
+                      className="gchat-edit-form"
                       onSubmit={(e) => {
                         e.preventDefault();
                         void handleSaveEdit(msg.id);
@@ -517,17 +504,17 @@ export function FollowersChatPanel({
                     >
                       <input
                         type="text"
-                        className="fchat-edit-form__input"
+                        className="gchat-edit-form__input"
                         maxLength={320}
                         value={editingDraft}
                         disabled={savingEdit}
                         autoFocus
                         onChange={(e) => setEditingDraft(e.target.value)}
                       />
-                      <div className="fchat-edit-form__row">
+                      <div className="gchat-edit-form__row">
                         <input
                           type="datetime-local"
-                          className="fchat-edit-form__time"
+                          className="gchat-edit-form__time"
                           aria-label="Message time"
                           value={editingTimeDraft}
                           disabled={savingEdit}
@@ -538,7 +525,7 @@ export function FollowersChatPanel({
                         />
                         <button
                           type="button"
-                          className="fchat-edit-form__btn"
+                          className="gchat-edit-form__btn"
                           disabled={savingEdit}
                           onClick={() => {
                             setEditingTimeDraft(toLocalInputValue(Date.now()));
@@ -550,21 +537,21 @@ export function FollowersChatPanel({
                         </button>
                       </div>
                       {editError && (
-                        <span className="fchat-edit-form__err" role="alert">
+                        <span className="gchat-edit-form__err" role="alert">
                           {editError}
                         </span>
                       )}
-                      <div className="fchat-edit-form__actions">
+                      <div className="gchat-edit-form__actions">
                         <button
                           type="submit"
-                          className="fchat-edit-form__btn fchat-edit-form__btn--save"
+                          className="gchat-edit-form__btn gchat-edit-form__btn--save"
                           disabled={savingEdit || !editingDraft.trim()}
                         >
                           {savingEdit ? "Saving…" : "Save"}
                         </button>
                         <button
                           type="button"
-                          className="fchat-edit-form__btn"
+                          className="gchat-edit-form__btn"
                           disabled={savingEdit}
                           onClick={cancelEditingMessage}
                         >
@@ -573,21 +560,21 @@ export function FollowersChatPanel({
                       </div>
                     </form>
                   ) : (
-                    <span className="fchat-msg__text">{renderKickContent(msg.content)}</span>
+                    <span className="gchat-msg__text">{renderKickContent(msg.content)}</span>
                   )}
                 </div>
-                <div className="fchat-msg__meta">
+                <div className="gchat-msg__meta">
                   {canModerateChat ? (
                     <button
                       type="button"
-                      className="fchat-time fchat-time--editable"
+                      className="gchat-time gchat-time--editable"
                       title={`Edit timestamp (${formatChatFullTime(msg.created_at)})`}
                       onClick={() => startEditingMessage(msg)}
                     >
                       <time>{formatChatTime(msg.created_at)}</time>
                     </button>
                   ) : (
-                    <time className="fchat-time" title={formatChatFullTime(msg.created_at)}>
+                    <time className="gchat-time" title={formatChatFullTime(msg.created_at)}>
                       {formatChatTime(msg.created_at)}
                     </time>
                   )}
@@ -595,7 +582,7 @@ export function FollowersChatPanel({
                     <>
                       <button
                         type="button"
-                        className="fchat-act"
+                        className="gchat-act"
                         aria-label={`Edit message from ${msg.author_name}`}
                         title="Edit message & time"
                         onClick={() => startEditingMessage(msg)}
@@ -604,7 +591,7 @@ export function FollowersChatPanel({
                       </button>
                       <button
                         type="button"
-                        className={`fchat-act${msg.pinned ? " is-pinned" : ""}`}
+                        className={`gchat-act${msg.pinned ? " is-pinned" : ""}`}
                         aria-label={`${msg.pinned ? "Unpin" : "Pin"} message from ${msg.author_name}`}
                         title={msg.pinned ? "Unpin message" : "Pin message"}
                         onClick={() => void handleTogglePin(msg)}
@@ -613,7 +600,7 @@ export function FollowersChatPanel({
                       </button>
                       <button
                         type="button"
-                        className="fchat-del"
+                        className="gchat-del"
                         aria-label={`Delete message from ${msg.author_name}`}
                         title="Delete message"
                         onClick={() => void handleDelete(msg.id)}
@@ -629,19 +616,19 @@ export function FollowersChatPanel({
         )}
       </div>
 
-      <div className="fchat-foot">
+      <div className="gchat-foot">
         {eligibility?.canWrite ? (
-          <form className="fchat-form" onSubmit={(e) => void handleSend(e)}>
+          <form className="gchat-form" onSubmit={(e) => void handleSend(e)}>
             {sendError && (
-              <p className="fchat-form__err" role="alert">
+              <p className="gchat-form__err" role="alert">
                 {sendError}
               </p>
             )}
-            <div className="fchat-form__row">
+            <div className="gchat-form__row">
               <input
                 type="text"
-                className="fchat-input"
-                placeholder="Message followers chat…"
+                className="gchat-input"
+                placeholder="Message Gamble Chat…"
                 maxLength={320}
                 value={draft}
                 disabled={sending}
@@ -653,7 +640,7 @@ export function FollowersChatPanel({
               />
               <button
                 type="submit"
-                className="fchat-send"
+                className="gchat-send"
                 disabled={sending || !draft.trim()}
                 aria-label="Send message"
                 tabIndex={chatOpen && active ? 0 : -1}
@@ -663,11 +650,11 @@ export function FollowersChatPanel({
             </div>
           </form>
         ) : (
-          <div className="fchat-locked">
-            <span className="fchat-locked__icon">
+          <div className="gchat-locked">
+            <span className="gchat-locked__icon">
               <LockIcon />
             </span>
-            <div className="fchat-locked__copy">
+            <div className="gchat-locked__copy">
               {eligibility?.reason === "not_signed_in" ? (
                 <>
                   <span>
@@ -675,7 +662,7 @@ export function FollowersChatPanel({
                   </span>
                   <button
                     type="button"
-                    className="fchat-locked__btn"
+                    className="gchat-locked__btn"
                     tabIndex={chatOpen && active ? 0 : -1}
                     onClick={() => openAuthModal("login")}
                   >
@@ -688,7 +675,7 @@ export function FollowersChatPanel({
                     Save your partner username (code <strong>{promoCode}</strong>) to chat.
                   </span>
                   <Link
-                    className="fchat-locked__btn"
+                    className="gchat-locked__btn"
                     to="/account/"
                     tabIndex={chatOpen && active ? 0 : -1}
                   >
@@ -703,7 +690,7 @@ export function FollowersChatPanel({
                       : <>Wager {formatUsdCents(minCents)} with code <strong>{promoCode}</strong> to unlock chat ({formatUsdCents(userCents)} / {formatUsdCents(minCents)}).</>}
                   </span>
                   <Link
-                    className="fchat-locked__btn"
+                    className="gchat-locked__btn"
                     to="/bonuses/"
                     tabIndex={chatOpen && active ? 0 : -1}
                   >
@@ -711,9 +698,9 @@ export function FollowersChatPanel({
                   </Link>
                 </>
               ) : eligibility?.reason === "muted" ? (
-                <span>Your account is muted in Followers Chat.</span>
+                <span>Your account is muted in Gamble Chat.</span>
               ) : (
-                <span>Followers Chat is currently in read-only mode.</span>
+                <span>Gamble Chat is currently in read-only mode.</span>
               )}
             </div>
           </div>

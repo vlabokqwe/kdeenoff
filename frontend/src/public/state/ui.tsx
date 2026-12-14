@@ -4,16 +4,18 @@ import { reduceMotion } from "../lib/format";
 
 const MENU_KEY = "kdeenoff-menu";
 const CHAT_KEY = "kdeenoff-chat";
+const CHAT_MODE_KEY = "kdeenoff-chat-mode";
 const DATA_REV_KEY = "kdeenoff-data-rev";
 const ADMIN_CHANNEL = "kdeenoff-admin";
 
+export type ChatMode = "kick" | "gamble";
 export type HomeSection = "home" | "bonus" | "contacts";
 export type LoaderMode = "initial" | "demo";
 export type AdminTab =
   | "overview"
   | "leaderboards"
   | "raffles"
-  | "news"
+  | "blog"
   | "chat"
   | "users"
   | "roles"
@@ -29,7 +31,7 @@ export interface RaffleModalState {
   rafflePrize?: string;
 }
 
-export type AdminNewsFocus =
+export type AdminBlogFocus =
   | { mode: "create" }
   | { mode: "edit"; id: number }
   | { mode: "header" }
@@ -38,7 +40,7 @@ export type AdminNewsFocus =
 export interface OpenAdminOptions {
   tab?: AdminTab;
   boardSlug?: string | null;
-  newsFocus?: AdminNewsFocus;
+  blogFocus?: AdminBlogFocus;
 }
 
 export interface UiValue {
@@ -52,6 +54,9 @@ export interface UiValue {
   /** Kick chat column (`body.chat-open`); the first value comes from the pre-paint script. */
   chatOpen: boolean;
   setChat: (open: boolean) => void;
+  /** Active sidebar chat tab (`kick` or `gamble`). */
+  chatMode: ChatMode;
+  setChatMode: (mode: ChatMode) => void;
   /** Home scrollspy: which section is in the middle of the screen. */
   homeSection: HomeSection;
   setHomeSection: (section: HomeSection) => void;
@@ -67,12 +72,12 @@ export interface UiValue {
   adminOpen: boolean;
   adminTab: AdminTab;
   adminBoardSlug: string | null;
-  adminNewsFocus: AdminNewsFocus;
+  adminBlogFocus: AdminBlogFocus;
   openAdmin: (options?: OpenAdminOptions) => void;
   closeAdmin: () => void;
   setAdminTab: (tab: AdminTab) => void;
   setAdminBoardSlug: (slug: string | null) => void;
-  clearAdminNewsFocus: () => void;
+  clearAdminBlogFocus: () => void;
   /** Raffle participation onboarding / confirmation modals. */
   raffleModal: RaffleModalState | null;
   openRaffleModal: (modal: RaffleModalState) => void;
@@ -96,6 +101,14 @@ function storedMenu(): boolean {
   }
 }
 
+function storedChatMode(): ChatMode {
+  try {
+    return localStorage.getItem(CHAT_MODE_KEY) === "gamble" ? "gamble" : "kick";
+  } catch {
+    return "kick";
+  }
+}
+
 export function UiProvider({ children }: { children: ReactNode }) {
   const initialDrawer = useRef(storedMenu()).current;
   const loaderSeq = useRef(reduceMotion ? 0 : 1);
@@ -107,6 +120,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [drawerTouched, setDrawerTouched] = useState(initialDrawer);
   const [scrimVisible, setScrimVisible] = useState(false);
   const [chatOpen, setChatOpen] = useState(() => document.body.classList.contains("chat-open"));
+  const [chatMode, setChatModeState] = useState<ChatMode>(storedChatMode);
   const [homeSection, setHomeSection] = useState<HomeSection>("home");
   const [loaderRun, setLoaderRun] = useState<number>(() => (reduceMotion ? 0 : 1));
   const [leavingRun, setLeavingRun] = useState<number>(0);
@@ -114,7 +128,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [adminOpen, setAdminOpen] = useState(false);
   const [adminTab, setAdminTab] = useState<AdminTab>("overview");
   const [adminBoardSlug, setAdminBoardSlug] = useState<string | null>(null);
-  const [adminNewsFocus, setAdminNewsFocus] = useState<AdminNewsFocus>(null);
+  const [adminBlogFocus, setAdminBlogFocus] = useState<AdminBlogFocus>(null);
   const [raffleModal, setRaffleModal] = useState<RaffleModalState | null>(null);
   const [authModal, setAuthModal] = useState<AuthModalMode | null>(null);
   const [dataRev, setDataRev] = useState(0);
@@ -122,12 +136,12 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const openAdmin = useCallback((options?: OpenAdminOptions) => {
     if (options?.tab) setAdminTab(options.tab);
     if (options?.boardSlug !== undefined) setAdminBoardSlug(options.boardSlug);
-    if (options?.newsFocus !== undefined) setAdminNewsFocus(options.newsFocus);
+    if (options?.blogFocus !== undefined) setAdminBlogFocus(options.blogFocus);
     setAdminOpen(true);
   }, []);
 
-  const clearAdminNewsFocus = useCallback(() => {
-    setAdminNewsFocus(null);
+  const clearAdminBlogFocus = useCallback(() => {
+    setAdminBlogFocus(null);
   }, []);
 
   const closeAdmin = useCallback(() => {
@@ -295,6 +309,15 @@ export function UiProvider({ children }: { children: ReactNode }) {
     setChatOpen(open);
   }, []);
 
+  const setChatMode = useCallback((mode: ChatMode) => {
+    setChatModeState(mode);
+    try {
+      localStorage.setItem(CHAT_MODE_KEY, mode);
+    } catch {
+      /* private mode */
+    }
+  }, []);
+
   // Restore the remembered drawer, then enable the slide transition on the next frame.
   useEffect(() => {
     if (initialDrawer) setDrawer(true);
@@ -320,6 +343,8 @@ export function UiProvider({ children }: { children: ReactNode }) {
       setDrawer,
       chatOpen,
       setChat,
+      chatMode,
+      setChatMode,
       homeSection,
       setHomeSection,
       loaderRun,
@@ -331,12 +356,12 @@ export function UiProvider({ children }: { children: ReactNode }) {
       adminOpen,
       adminTab,
       adminBoardSlug,
-      adminNewsFocus,
+      adminBlogFocus,
       openAdmin,
       closeAdmin,
       setAdminTab,
       setAdminBoardSlug,
-      clearAdminNewsFocus,
+      clearAdminBlogFocus,
       raffleModal,
       openRaffleModal,
       closeRaffleModal,
@@ -353,6 +378,8 @@ export function UiProvider({ children }: { children: ReactNode }) {
       setDrawer,
       chatOpen,
       setChat,
+      chatMode,
+      setChatMode,
       homeSection,
       loaderRun,
       loaderCovering,
@@ -363,10 +390,10 @@ export function UiProvider({ children }: { children: ReactNode }) {
       adminOpen,
       adminTab,
       adminBoardSlug,
-      adminNewsFocus,
+      adminBlogFocus,
       openAdmin,
       closeAdmin,
-      clearAdminNewsFocus,
+      clearAdminBlogFocus,
       raffleModal,
       openRaffleModal,
       closeRaffleModal,
