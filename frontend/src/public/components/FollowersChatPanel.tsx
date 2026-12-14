@@ -25,9 +25,52 @@ const TIME_FMT = new Intl.DateTimeFormat("en-US", {
   hour12: false,
 });
 
+const DAY_TIME_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+const FULL_TIME_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
 function formatChatTime(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
-  return TIME_FMT.format(ms);
+  const d = new Date(ms);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  return sameDay ? TIME_FMT.format(d) : DAY_TIME_FMT.format(d);
+}
+
+function formatChatFullTime(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  return FULL_TIME_FMT.format(ms);
+}
+
+function toLocalInputValue(ms: number | null | undefined): string {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const d = new Date(n);
+  const pad = (x: number) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function fromLocalInputValue(value: string | null | undefined): number | null {
+  const s = String(value || "").trim();
+  if (!s) return null;
+  const t = new Date(s).getTime();
+  return Number.isFinite(t) ? t : null;
 }
 
 function formatUsdCents(cents: number): string {
@@ -140,6 +183,9 @@ export function FollowersChatPanel({
   const [sendError, setSendError] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingDraft, setEditingDraft] = useState("");
+  const [editingTimeDraft, setEditingTimeDraft] = useState("");
+  const [editingOrigTimeIso, setEditingOrigTimeIso] = useState("");
+  const [editError, setEditError] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
   const logRef = useRef<HTMLDivElement | null>(null);
@@ -168,7 +214,7 @@ export function FollowersChatPanel({
         setEligibility(res.eligibility || null);
         if (res.settings) setSettings(res.settings);
 
-        const newestId = incoming.length > 0 ? incoming[incoming.length - 1].id : 0;
+        const newestId = incoming.reduce((max, m) => (m.id > max ? m.id : max), 0);
         if (activeRef.current) {
           if (newestId > lastSeenIdRef.current) lastSeenIdRef.current = newestId;
           onUnreadChange(false);
@@ -188,7 +234,7 @@ export function FollowersChatPanel({
 
   useEffect(() => {
     if (active) {
-      const newestId = messages.length > 0 ? messages[messages.length - 1].id : 0;
+      const newestId = messages.reduce((max, m) => (m.id > max ? m.id : max), 0);
       if (newestId > lastSeenIdRef.current) lastSeenIdRef.current = newestId;
       onUnreadChange(false);
       pinnedScrollRef.current = true;
@@ -303,26 +349,56 @@ export function FollowersChatPanel({
     }
   };
 
+  const startEditingMessage = (msg: FollowersChatMessage) => {
+    const iso = toLocalInputValue(msg.created_at);
+    setEditingId(msg.id);
+    setEditingDraft(msg.content);
+    setEditingTimeDraft(iso);
+    setEditingOrigTimeIso(iso);
+    setEditError("");
+  };
+
+  const cancelEditingMessage = () => {
+    setEditingId(null);
+    setEditingDraft("");
+    setEditingTimeDraft("");
+    setEditingOrigTimeIso("");
+    setEditError("");
+  };
+
   const handleSaveEdit = async (id: number) => {
     const clean = editingDraft.trim();
     if (!clean || savingEdit) return;
+    const patchBody: { content: string; created_at?: number } = { content: clean };
+    if (editingTimeDraft !== editingOrigTimeIso) {
+      const ts = fromLocalInputValue(editingTimeDraft);
+      if (ts === null) {
+        setEditError("Enter a valid date and time");
+        return;
+      }
+      patchBody.created_at = ts;
+    }
     setSavingEdit(true);
+    setEditError("");
     try {
       const res = await adminApi<{ ok?: boolean; message?: FollowersChatMessage }>(
         `/api/chat/followers/${id}`,
-        { method: "PATCH", body: { content: clean } },
+        { method: "PATCH", body: patchBody },
       );
       const updated = res.message;
       if (updated) {
-        setMessages((prev) => prev.map((m) => (m.id === id ? updated : m)));
+        setMessages((prev) =>
+          prev
+            .map((m) => (m.id === id ? updated : m))
+            .sort((a, b) => (a.created_at - b.created_at) || (a.id - b.id)),
+        );
         if (pinnedMessage?.id === id) setPinnedMessage(updated);
       } else {
         await loadChat();
       }
-      setEditingId(null);
-      setEditingDraft("");
-    } catch {
-      /* ignore */
+      cancelEditingMessage();
+    } catch (err) {
+      setEditError(errorCode(err) || "Failed to save changes");
     } finally {
       setSavingEdit(false);
     }
@@ -448,42 +524,81 @@ export function FollowersChatPanel({
                         autoFocus
                         onChange={(e) => setEditingDraft(e.target.value)}
                       />
-                      <button
-                        type="submit"
-                        className="fchat-edit-form__btn fchat-edit-form__btn--save"
-                        disabled={savingEdit || !editingDraft.trim()}
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        className="fchat-edit-form__btn"
-                        disabled={savingEdit}
-                        onClick={() => {
-                          setEditingId(null);
-                          setEditingDraft("");
-                        }}
-                      >
-                        Cancel
-                      </button>
+                      <div className="fchat-edit-form__row">
+                        <input
+                          type="datetime-local"
+                          className="fchat-edit-form__time"
+                          aria-label="Message time"
+                          value={editingTimeDraft}
+                          disabled={savingEdit}
+                          onChange={(e) => {
+                            setEditingTimeDraft(e.target.value);
+                            if (editError) setEditError("");
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="fchat-edit-form__btn"
+                          disabled={savingEdit}
+                          onClick={() => {
+                            setEditingTimeDraft(toLocalInputValue(Date.now()));
+                            setEditingOrigTimeIso("");
+                            if (editError) setEditError("");
+                          }}
+                        >
+                          Now
+                        </button>
+                      </div>
+                      {editError && (
+                        <span className="fchat-edit-form__err" role="alert">
+                          {editError}
+                        </span>
+                      )}
+                      <div className="fchat-edit-form__actions">
+                        <button
+                          type="submit"
+                          className="fchat-edit-form__btn fchat-edit-form__btn--save"
+                          disabled={savingEdit || !editingDraft.trim()}
+                        >
+                          {savingEdit ? "Saving…" : "Save"}
+                        </button>
+                        <button
+                          type="button"
+                          className="fchat-edit-form__btn"
+                          disabled={savingEdit}
+                          onClick={cancelEditingMessage}
+                        >
+                          Cancel
+                        </button>
+                      </div>
                     </form>
                   ) : (
                     <span className="fchat-msg__text">{renderKickContent(msg.content)}</span>
                   )}
                 </div>
                 <div className="fchat-msg__meta">
-                  <time className="fchat-time">{formatChatTime(msg.created_at)}</time>
+                  {canModerateChat ? (
+                    <button
+                      type="button"
+                      className="fchat-time fchat-time--editable"
+                      title={`Edit timestamp (${formatChatFullTime(msg.created_at)})`}
+                      onClick={() => startEditingMessage(msg)}
+                    >
+                      <time>{formatChatTime(msg.created_at)}</time>
+                    </button>
+                  ) : (
+                    <time className="fchat-time" title={formatChatFullTime(msg.created_at)}>
+                      {formatChatTime(msg.created_at)}
+                    </time>
+                  )}
                   {canModerateChat && (
                     <>
                       <button
                         type="button"
                         className="fchat-act"
                         aria-label={`Edit message from ${msg.author_name}`}
-                        title="Edit message"
-                        onClick={() => {
-                          setEditingId(msg.id);
-                          setEditingDraft(msg.content);
-                        }}
+                        title="Edit message & time"
+                        onClick={() => startEditingMessage(msg)}
                       >
                         <EditMiniIcon />
                       </button>

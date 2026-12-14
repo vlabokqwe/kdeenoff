@@ -104,6 +104,25 @@ function cleanMessageContent(raw: unknown): string {
     .slice(0, 320);
 }
 
+const MIN_MSG_TS = 946684800000; // 2000-01-01T00:00:00Z
+const MAX_FUTURE_MS = 366 * 24 * 60 * 60 * 1000; // +1 year
+
+function parseMessageTimestamp(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  let n: number;
+  if (typeof raw === "number") {
+    n = raw;
+  } else {
+    const s = String(raw).trim();
+    if (!s) return null;
+    n = /^\d+$/.test(s) ? Number(s) : Date.parse(s);
+  }
+  if (!Number.isFinite(n)) return null;
+  const ts = Math.trunc(n);
+  if (ts < MIN_MSG_TS || ts > Date.now() + MAX_FUTURE_MS) return null;
+  return ts;
+}
+
 function parsePositiveId(seg: unknown): number | null {
   if (!/^\d+$/.test(String(seg || ""))) return null;
   const n = Number(seg);
@@ -346,7 +365,10 @@ export class FollowersChatService {
     if (!settings.autoSimEnabled) return;
     const now = Date.now();
     const latest = await this.db.first<{ created_at: number; author_name: string }>(
-      `SELECT created_at, author_name FROM followers_chat_messages ORDER BY id DESC LIMIT 1`,
+      `SELECT created_at, author_name FROM followers_chat_messages
+       WHERE created_at <= ?
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      now,
     );
     if (latest && now - Number(latest.created_at) < settings.autoSimIntervalSec * 1000) {
       return;
@@ -390,7 +412,7 @@ export class FollowersChatService {
       `DELETE FROM followers_chat_messages
        WHERE pinned = 0
          AND id NOT IN (
-           SELECT id FROM followers_chat_messages ORDER BY id DESC LIMIT 300
+           SELECT id FROM followers_chat_messages ORDER BY created_at DESC, id DESC LIMIT 300
          )`,
     );
   }
@@ -407,7 +429,7 @@ export class FollowersChatService {
       `SELECT id, source, author_name, author_avatar, author_color,
               author_badge, discord_tag, content, pinned, created_at
        FROM followers_chat_messages
-       ORDER BY id DESC
+       ORDER BY created_at DESC, id DESC
        LIMIT 80`,
     );
     const messages = rows.reverse().map(mapPublicMessage);
@@ -538,19 +560,29 @@ export class FollowersChatService {
         : String(current.content || "");
     if (!nextContent) return badRequest("Message content is required");
 
+    let nextCreatedAt = Number(current.created_at) || Date.now();
+    const hasCreatedAt = body.created_at !== undefined;
+    if (hasCreatedAt) {
+      const parsedTs = parseMessageTimestamp(body.created_at);
+      if (parsedTs === null) return badRequest("Invalid message timestamp");
+      nextCreatedAt = parsedTs;
+    }
+
     if (nextPinned) {
       await this.db.batch([
         this.db.stmt(`UPDATE followers_chat_messages SET pinned = 0 WHERE pinned = 1`),
         this.db.stmt(
-          `UPDATE followers_chat_messages SET pinned = 1, content = ? WHERE id = ?`,
+          `UPDATE followers_chat_messages SET pinned = 1, content = ?, created_at = ? WHERE id = ?`,
           nextContent,
+          nextCreatedAt,
           id,
         ),
       ]);
     } else {
       await this.db.run(
-        `UPDATE followers_chat_messages SET pinned = 0, content = ? WHERE id = ?`,
+        `UPDATE followers_chat_messages SET pinned = 0, content = ?, created_at = ? WHERE id = ?`,
         nextContent,
+        nextCreatedAt,
         id,
       );
     }
@@ -561,6 +593,7 @@ export class FollowersChatService {
     );
     await this.audit.audit(actor, "chat.msg_update", String(id), {
       pinned: nextPinned,
+      ...(hasCreatedAt ? { created_at: nextCreatedAt } : {}),
     });
     return jsonResponse({
       ok: true,
@@ -610,7 +643,7 @@ export class FollowersChatService {
       }
       const [msgRows, personaRows, lbRows, settings] = await Promise.all([
         this.db.all<Row>(
-          `SELECT * FROM followers_chat_messages ORDER BY id DESC LIMIT 120`,
+          `SELECT * FROM followers_chat_messages ORDER BY created_at DESC, id DESC LIMIT 120`,
         ),
         perms.canStudio
           ? this.db.all<Row>(
@@ -660,10 +693,16 @@ export class FollowersChatService {
           ? asTrimmed(body.discord_tag || authorName).slice(0, 48)
           : "";
       const pinned = asBool(body.pinned) === true ? 1 : 0;
-      const now = Date.now();
+      let createdAt = Date.now();
+      if (body.created_at !== undefined && body.created_at !== null && body.created_at !== "") {
+        const parsedTs = parseMessageTimestamp(body.created_at);
+        if (parsedTs === null) return badRequest("Invalid message timestamp");
+        createdAt = parsedTs;
+      }
 
+      let insertedId = 0;
       if (pinned) {
-        await this.db.batch([
+        const batchRes = await this.db.batch([
           this.db.stmt(`UPDATE followers_chat_messages SET pinned = 0 WHERE pinned = 1`),
           this.db.stmt(
             `INSERT INTO followers_chat_messages (
@@ -677,11 +716,12 @@ export class FollowersChatService {
             authorBadge,
             discordTag,
             content,
-            now,
+            createdAt,
           ),
         ]);
+        insertedId = Number(batchRes[1]?.lastRowId) || 0;
       } else {
-        await this.db.run(
+        const res = await this.db.run(
           `INSERT INTO followers_chat_messages (
              source, person_id, is_simulated, author_name, author_avatar,
              author_color, author_badge, discord_tag, content, pinned, created_at
@@ -693,17 +733,19 @@ export class FollowersChatService {
           authorBadge,
           discordTag,
           content,
-          now,
+          createdAt,
         );
+        insertedId = Number(res.lastRowId) || 0;
       }
 
-      const row = await this.db.first<Row>(
-        `SELECT * FROM followers_chat_messages ORDER BY id DESC LIMIT 1`,
-      );
+      const row = insertedId
+        ? await this.db.first<Row>(`SELECT * FROM followers_chat_messages WHERE id = ?`, insertedId)
+        : null;
       await this.trimOldMessages();
       await this.audit.audit(actor, "chat.sim_send", source, {
         author: authorName,
         pinned: Boolean(pinned),
+        created_at: createdAt,
       });
       return jsonResponse({ ok: true, message: row ? mapAdminMessage(row) : null });
     }

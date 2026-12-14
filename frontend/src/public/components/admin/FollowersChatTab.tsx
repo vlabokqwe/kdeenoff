@@ -12,7 +12,11 @@ import {
   IconTrash,
 } from "./AdminIcons";
 import {
+  fmtDateTime,
+  fmtShortDate,
+  fromLocalISO,
   relTime,
+  toLocalISO,
   type AdminChatMessage,
   type AdminChatPersona,
   type AdminChatSettings,
@@ -45,6 +49,8 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
   // Inline message editing
   const [editingMsgId, setEditingMsgId] = useState<number | null>(null);
   const [editingText, setEditingText] = useState("");
+  const [editingTime, setEditingTime] = useState("");
+  const [editingOrigTimeIso, setEditingOrigTimeIso] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
   // Compose as Site Follower or Discord Member
@@ -55,6 +61,7 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
   const [discordTag, setDiscordTag] = useState("slot_wizard#0420");
   const [authorAvatar, setAuthorAvatar] = useState("");
   const [content, setContent] = useState("");
+  const [sendTime, setSendTime] = useState("");
   const [pinMsg, setPinMsg] = useState(false);
   const [sending, setSending] = useState(false);
   const [savingPersona, setSavingPersona] = useState(false);
@@ -124,6 +131,15 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
       notify("Author name and message are required", "error");
       return;
     }
+    let createdAt: number | undefined;
+    if (sendTime.trim()) {
+      const parsed = fromLocalISO(sendTime);
+      if (parsed === null) {
+        notify("Enter a valid message date and time", "error");
+        return;
+      }
+      createdAt = parsed;
+    }
     setSending(true);
     try {
       await adminApi("/api/admin/chat/send", {
@@ -137,9 +153,11 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
           discord_tag: source === "discord" ? (discordTag.trim() || authorName.trim()) : "",
           content: content.trim(),
           pinned: pinMsg,
+          ...(createdAt !== undefined ? { created_at: createdAt } : {}),
         },
       });
       setContent("");
+      setSendTime("");
       setPinMsg(false);
       await load();
       onChanged();
@@ -149,6 +167,11 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
     } finally {
       setSending(false);
     }
+  };
+
+  const nudgeSendTime = (deltaMs: number) => {
+    const base = fromLocalISO(sendTime) ?? Date.now();
+    setSendTime(toLocalISO(base + deltaMs));
   };
 
   const handleSavePersona = async () => {
@@ -200,26 +223,60 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
     }
   };
 
+  const startEditingMessage = (msg: AdminChatMessage) => {
+    const iso = toLocalISO(msg.created_at);
+    setEditingMsgId(msg.id);
+    setEditingText(msg.content);
+    setEditingTime(iso);
+    setEditingOrigTimeIso(iso);
+  };
+
+  const nudgeEditingTime = (deltaMs: number) => {
+    const base = fromLocalISO(editingTime) ?? Date.now();
+    setEditingTime(toLocalISO(base + deltaMs));
+    setEditingOrigTimeIso("");
+  };
+
+  const setEditingTimeNow = () => {
+    setEditingTime(toLocalISO(Date.now()));
+    setEditingOrigTimeIso("");
+  };
+
   const handleSaveEdit = async (id: number) => {
     const clean = editingText.trim();
     if (!clean) {
       notify("Message content is required", "error");
       return;
     }
+    const patchBody: { content: string; created_at?: number } = { content: clean };
+    if (editingTime !== editingOrigTimeIso) {
+      const ts = fromLocalISO(editingTime);
+      if (ts === null) {
+        notify("Enter a valid date and time", "error");
+        return;
+      }
+      patchBody.created_at = ts;
+    }
     setSavingEdit(true);
     try {
       const res = await adminApi<{ ok?: boolean; message?: AdminChatMessage }>(
         `/api/admin/chat/messages/${id}`,
-        { method: "PATCH", body: { content: clean } },
+        { method: "PATCH", body: patchBody },
       );
       if (res.message) {
         const updated = res.message;
-        setMessages((prev) => prev.map((m) => (m.id === id ? updated : m)));
+        setMessages((prev) =>
+          prev
+            .map((m) => (m.id === id ? updated : m))
+            .sort((a, b) => (a.created_at - b.created_at) || (a.id - b.id)),
+        );
       } else {
         await load();
       }
       setEditingMsgId(null);
       setEditingText("");
+      setEditingTime("");
+      setEditingOrigTimeIso("");
       onChanged();
       notify("Updated message", "success");
     } catch (err) {
@@ -497,6 +554,51 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
                   }}
                 />
               </label>
+
+              <div className="kadm-field kadm-field--full">
+                <span className="kadm-field__label">Message Time (Optional)</span>
+                <div className="kadm-chat-time-row">
+                  <input
+                    type="datetime-local"
+                    className="kadm-input kadm-input--compact"
+                    value={sendTime}
+                    onChange={(e) => setSendTime(e.target.value)}
+                  />
+                  <div className="kadm-preset-row">
+                    <button
+                      type="button"
+                      className={`kadm-btn kadm-btn--xs ${!sendTime ? "kadm-btn--primary" : "kadm-btn--secondary"}`}
+                      onClick={() => setSendTime("")}
+                    >
+                      Live (Now)
+                    </button>
+                    <button
+                      type="button"
+                      className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                      onClick={() => nudgeSendTime(-5 * 60_000)}
+                    >
+                      -5m
+                    </button>
+                    <button
+                      type="button"
+                      className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                      onClick={() => nudgeSendTime(-15 * 60_000)}
+                    >
+                      -15m
+                    </button>
+                    <button
+                      type="button"
+                      className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                      onClick={() => nudgeSendTime(-60 * 60_000)}
+                    >
+                      -1h
+                    </button>
+                  </div>
+                </div>
+                <span className="kadm-field__hint">
+                  Leave blank to post at the current time, or set a custom date and time.
+                </span>
+              </div>
             </div>
 
             <div className="kadm-form-foot" style={{ justifyContent: "space-between" }}>
@@ -719,17 +821,27 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
                           <strong style={msg.author_color ? { color: msg.author_color } : undefined}>
                             {msg.author_name}
                           </strong>
-                          <span className="kadm-subtext">{relTime(msg.created_at)}</span>
+                          {canModerate ? (
+                            <button
+                              type="button"
+                              className="kadm-chat-time-btn"
+                              title={`Edit timestamp (${fmtDateTime(msg.created_at)})`}
+                              onClick={() => startEditingMessage(msg)}
+                            >
+                              {fmtShortDate(msg.created_at)} · {relTime(msg.created_at)}
+                            </button>
+                          ) : (
+                            <span className="kadm-subtext" title={fmtDateTime(msg.created_at)}>
+                              {fmtShortDate(msg.created_at)} · {relTime(msg.created_at)}
+                            </span>
+                          )}
                         </div>
                         {canModerate && (
                           <div className="kadm-row-actions">
                             <button
                               type="button"
                               className="kadm-btn kadm-btn--ghost kadm-btn--xs"
-                              onClick={() => {
-                                setEditingMsgId(msg.id);
-                                setEditingText(msg.content);
-                              }}
+                              onClick={() => startEditingMessage(msg)}
                             >
                               <IconEdit size={12} />
                               <span>Edit</span>
@@ -754,7 +866,7 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
                       </div>
                       {editingMsgId === msg.id ? (
                         <form
-                          style={{ display: "flex", gap: 6, marginTop: 6, alignItems: "center" }}
+                          className="kadm-chat-edit"
                           onSubmit={(e) => {
                             e.preventDefault();
                             void handleSaveEdit(msg.id);
@@ -769,24 +881,80 @@ export function FollowersChatTab({ notify, onChanged }: FollowersChatTabProps) {
                             autoFocus
                             onChange={(e) => setEditingText(e.target.value)}
                           />
-                          <button
-                            type="submit"
-                            className="kadm-btn kadm-btn--primary kadm-btn--xs"
-                            disabled={savingEdit || !editingText.trim()}
-                          >
-                            {savingEdit ? "Saving…" : "Save"}
-                          </button>
-                          <button
-                            type="button"
-                            className="kadm-btn kadm-btn--ghost kadm-btn--xs"
-                            disabled={savingEdit}
-                            onClick={() => {
-                              setEditingMsgId(null);
-                              setEditingText("");
-                            }}
-                          >
-                            Cancel
-                          </button>
+                          <div className="kadm-chat-edit__row">
+                            <input
+                              type="datetime-local"
+                              className="kadm-input kadm-input--compact"
+                              aria-label="Message timestamp"
+                              value={editingTime}
+                              disabled={savingEdit}
+                              onChange={(e) => setEditingTime(e.target.value)}
+                            />
+                            <div className="kadm-preset-row">
+                              <button
+                                type="button"
+                                className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                                disabled={savingEdit}
+                                onClick={setEditingTimeNow}
+                              >
+                                Now
+                              </button>
+                              <button
+                                type="button"
+                                className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                                disabled={savingEdit}
+                                onClick={() => nudgeEditingTime(-5 * 60_000)}
+                              >
+                                -5m
+                              </button>
+                              <button
+                                type="button"
+                                className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                                disabled={savingEdit}
+                                onClick={() => nudgeEditingTime(-15 * 60_000)}
+                              >
+                                -15m
+                              </button>
+                              <button
+                                type="button"
+                                className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                                disabled={savingEdit}
+                                onClick={() => nudgeEditingTime(-60 * 60_000)}
+                              >
+                                -1h
+                              </button>
+                              <button
+                                type="button"
+                                className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                                disabled={savingEdit}
+                                onClick={() => nudgeEditingTime(5 * 60_000)}
+                              >
+                                +5m
+                              </button>
+                            </div>
+                            <div className="kadm-chat-edit__actions">
+                              <button
+                                type="submit"
+                                className="kadm-btn kadm-btn--primary kadm-btn--xs"
+                                disabled={savingEdit || !editingText.trim()}
+                              >
+                                {savingEdit ? "Saving…" : "Save"}
+                              </button>
+                              <button
+                                type="button"
+                                className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                                disabled={savingEdit}
+                                onClick={() => {
+                                  setEditingMsgId(null);
+                                  setEditingText("");
+                                  setEditingTime("");
+                                  setEditingOrigTimeIso("");
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
                         </form>
                       ) : (
                         <p className="kadm-chat-item__body">{msg.content}</p>
