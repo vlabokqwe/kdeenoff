@@ -2,18 +2,21 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getJson } from "../lib/api";
 import {
-  BUILTIN_REACTIONS,
-  BUILTIN_STICKERS,
+  DISCORD_QUICK_REACTIONS,
   GIF_CATEGORIES,
   loadFavoriteGifs,
+  loadFavoriteStickers,
+  STICKER_CATEGORIES,
   toggleFavoriteGif,
+  toggleFavoriteSticker,
   type GifCategoryTab,
+  type StickerCategoryTab,
 } from "../lib/chatCatalog";
 import { safeAvatar } from "../lib/format";
 import type {
-  RefChatCatalogItem,
   RefChatGifItem,
   RefChatMentionUser,
+  RefChatStickerItem,
 } from "../lib/types";
 
 export function GifBadgeIcon() {
@@ -150,8 +153,11 @@ interface GifPickerProps {
 export function GifPickerPopover({ onPickGif, onSendUrl, onClose }: GifPickerProps) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<GifCategoryTab>("Trending");
+  const [page, setPage] = useState(1);
   const [items, setItems] = useState<RefChatGifItem[]>([]);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [favorites, setFavorites] = useState<RefChatGifItem[]>(() => loadFavoriteGifs());
   const [urlInput, setUrlInput] = useState("");
   const [urlError, setUrlError] = useState("");
@@ -162,36 +168,53 @@ export function GifPickerPopover({ onPickGif, onSendUrl, onClose }: GifPickerPro
   }, []);
 
   useEffect(() => {
+    setPage(1);
+  }, [query, category]);
+
+  useEffect(() => {
     if (category === "Favorites") {
       setLoading(false);
+      setLoadingMore(false);
+      setHasMore(false);
       return;
     }
     const ctrl = new AbortController();
+    const delay = page === 1 && query.trim() ? 240 : 0;
     const timer = window.setTimeout(async () => {
-      setLoading(true);
+      if (page === 1) setLoading(true);
+      else setLoadingMore(true);
       try {
         const params = new URLSearchParams();
         if (query.trim()) params.set("q", query.trim());
         if (category && category !== "Trending") params.set("category", category);
-        const res = await getJson<{ items?: RefChatGifItem[] }>(
+        if (page > 1) params.set("page", String(page));
+        const res = await getJson<{ items?: RefChatGifItem[]; hasMore?: boolean }>(
           `/api/chat/ref/gifs?${params.toString()}`,
           { signal: ctrl.signal },
         );
-        if (!ctrl.signal.aborted) {
-          setItems(Array.isArray(res.items) ? res.items : []);
-        }
+        if (ctrl.signal.aborted) return;
+        const incoming = Array.isArray(res.items) ? res.items : [];
+        setItems((prev) => {
+          if (page === 1) return incoming;
+          const seen = new Set(prev.map((g) => g.url));
+          return [...prev, ...incoming.filter((g) => !seen.has(g.url))];
+        });
+        setHasMore(Boolean(res.hasMore));
       } catch {
-        if (!ctrl.signal.aborted) setItems([]);
+        if (!ctrl.signal.aborted && page === 1) setItems([]);
       } finally {
-        if (!ctrl.signal.aborted) setLoading(false);
+        if (!ctrl.signal.aborted) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
-    }, query.trim() ? 220 : 0);
+    }, delay);
 
     return () => {
       window.clearTimeout(timer);
       ctrl.abort();
     };
-  }, [query, category]);
+  }, [query, category, page]);
 
   const displayedItems = useMemo(() => {
     if (category !== "Favorites") return items;
@@ -229,7 +252,7 @@ export function GifPickerPopover({ onPickGif, onSendUrl, onClose }: GifPickerPro
           ref={searchRef}
           type="text"
           className="rchat-popover__input"
-          placeholder="Search GIFs…"
+          placeholder="Search GIFs (EN or RU)…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
@@ -252,49 +275,61 @@ export function GifPickerPopover({ onPickGif, onSendUrl, onClose }: GifPickerPro
 
       <div className="rchat-popover__body">
         {loading ? (
-          <p className="rchat-popover__empty">Loading GIFs…</p>
+          <p className="rchat-popover__empty">Searching internet GIFs…</p>
         ) : displayedItems.length === 0 ? (
           <p className="rchat-popover__empty">
             {category === "Favorites"
               ? "Star any GIF to pin it to Favorites."
-              : "No GIFs match your search."}
+              : "No GIFs found. Try another keyword."}
           </p>
         ) : (
-          <div className="rchat-gif-grid">
-            {displayedItems.map((gif) => {
-              const starred = favUrls.has(gif.url);
-              return (
-                <div key={`${gif.id}-${gif.url}`} className="rchat-gif-card">
-                  <button
-                    type="button"
-                    className="rchat-gif-card__pick"
-                    title={gif.title}
-                    onClick={() => onPickGif(gif)}
-                  >
-                    <img
-                      src={gif.previewUrl || gif.url}
-                      alt={gif.title}
-                      loading="lazy"
-                      decoding="async"
-                    />
-                    <span className="rchat-gif-card__label">{gif.title}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`rchat-gif-card__fav${starred ? " is-fav" : ""}`}
-                    aria-label={starred ? `Remove ${gif.title} from favorites` : `Save ${gif.title} to favorites`}
-                    title={starred ? "Remove favorite" : "Favorite"}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setFavorites(toggleFavoriteGif(gif));
-                    }}
-                  >
-                    <StarIcon filled={starred} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+          <>
+            <div className="rchat-gif-grid">
+              {displayedItems.map((gif) => {
+                const starred = favUrls.has(gif.url);
+                return (
+                  <div key={`${gif.id}-${gif.url}`} className="rchat-gif-card">
+                    <button
+                      type="button"
+                      className="rchat-gif-card__pick"
+                      title={gif.title}
+                      onClick={() => onPickGif(gif)}
+                    >
+                      <img
+                        src={gif.previewUrl || gif.url}
+                        alt={gif.title}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                      <span className="rchat-gif-card__label">{gif.title}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`rchat-gif-card__fav${starred ? " is-fav" : ""}`}
+                      aria-label={starred ? `Remove ${gif.title} from favorites` : `Save ${gif.title} to favorites`}
+                      title={starred ? "Remove favorite" : "Favorite"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFavorites(toggleFavoriteGif(gif));
+                      }}
+                    >
+                      <StarIcon filled={starred} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            {hasMore && category !== "Favorites" && (
+              <button
+                type="button"
+                className="rchat-popover__more"
+                disabled={loadingMore}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                {loadingMore ? "Loading…" : "Load more GIFs"}
+              </button>
+            )}
+          </>
         )}
       </div>
 
@@ -334,48 +369,87 @@ export function GifPickerPopover({ onPickGif, onSendUrl, onClose }: GifPickerPro
 /* ───────────── Sticker Picker ───────────── */
 
 interface StickerPickerProps {
-  customStickers: readonly RefChatCatalogItem[];
   onPickSticker: (sticker: { title: string; url: string }) => void;
   onClose: () => void;
 }
 
 export function StickerPickerPopover({
-  customStickers,
   onPickSticker,
   onClose,
 }: StickerPickerProps) {
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<StickerCategoryTab>("Trending");
+  const [page, setPage] = useState(1);
+  const [items, setItems] = useState<RefChatStickerItem[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [favorites, setFavorites] = useState<RefChatStickerItem[]>(() => loadFavoriteStickers());
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     searchRef.current?.focus();
   }, []);
 
-  const allStickers = useMemo(() => {
-    const custom = customStickers.map((s) => ({
-      key: `custom-${s.id}`,
-      title: s.title,
-      tags: s.tags,
-      url: s.url,
-      previewUrl: s.preview_url || s.url,
-    }));
-    const builtin = BUILTIN_STICKERS.map((s) => ({
-      key: `builtin-${s.id}`,
-      title: s.title,
-      tags: s.title,
-      url: s.url,
-      previewUrl: s.url,
-    }));
-    return [...custom, ...builtin];
-  }, [customStickers]);
+  useEffect(() => {
+    setPage(1);
+  }, [query, category]);
 
-  const filtered = useMemo(() => {
+  useEffect(() => {
+    if (category === "Favorites") {
+      setLoading(false);
+      setLoadingMore(false);
+      setHasMore(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    const delay = page === 1 && query.trim() ? 240 : 0;
+    const timer = window.setTimeout(async () => {
+      if (page === 1) setLoading(true);
+      else setLoadingMore(true);
+      try {
+        const params = new URLSearchParams();
+        if (query.trim()) params.set("q", query.trim());
+        params.set("category", category);
+        if (page > 1) params.set("page", String(page));
+        const res = await getJson<{ items?: RefChatStickerItem[]; hasMore?: boolean }>(
+          `/api/chat/ref/stickers?${params.toString()}`,
+          { signal: ctrl.signal },
+        );
+        if (ctrl.signal.aborted) return;
+        const incoming = Array.isArray(res.items) ? res.items : [];
+        setItems((prev) => {
+          if (page === 1) return incoming;
+          const seen = new Set(prev.map((s) => s.url));
+          return [...prev, ...incoming.filter((s) => !seen.has(s.url))];
+        });
+        setHasMore(Boolean(res.hasMore));
+      } catch {
+        if (!ctrl.signal.aborted && page === 1) setItems([]);
+      } finally {
+        if (!ctrl.signal.aborted) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    }, delay);
+
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [query, category, page]);
+
+  const displayedItems = useMemo(() => {
+    if (category !== "Favorites") return items;
     const q = query.trim().toLowerCase();
-    if (!q) return allStickers;
-    return allStickers.filter((s) =>
+    if (!q) return favorites;
+    return favorites.filter((s) =>
       `${s.title} ${s.tags}`.toLowerCase().includes(q),
     );
-  }, [allStickers, query]);
+  }, [category, favorites, items, query]);
+
+  const favUrls = useMemo(() => new Set(favorites.map((f) => f.url)), [favorites]);
 
   return (
     <div className="rchat-popover rchat-popover--stickers" role="dialog" aria-label="Sticker picker">
@@ -391,30 +465,79 @@ export function StickerPickerPopover({
           ref={searchRef}
           type="text"
           className="rchat-popover__input"
-          placeholder="Search stickers…"
+          placeholder="Search stickers (EN or RU)…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
 
+      <div className="rchat-popover__tabs" role="tablist" aria-label="Sticker categories">
+        {STICKER_CATEGORIES.map((cat) => (
+          <button
+            key={cat}
+            type="button"
+            role="tab"
+            aria-selected={category === cat}
+            className={`rchat-popover__tab${category === cat ? " is-active" : ""}`}
+            onClick={() => setCategory(cat)}
+          >
+            {cat}
+          </button>
+        ))}
+      </div>
+
       <div className="rchat-popover__body">
-        {filtered.length === 0 ? (
-          <p className="rchat-popover__empty">No stickers match your search.</p>
+        {loading ? (
+          <p className="rchat-popover__empty">Loading internet stickers…</p>
+        ) : displayedItems.length === 0 ? (
+          <p className="rchat-popover__empty">
+            {category === "Favorites"
+              ? "Star any sticker to pin it to Favorites."
+              : "No stickers match your search."}
+          </p>
         ) : (
-          <div className="rchat-sticker-grid">
-            {filtered.map((s) => (
+          <>
+            <div className="rchat-sticker-grid">
+              {displayedItems.map((s) => {
+                const starred = favUrls.has(s.url);
+                return (
+                  <div key={`${s.id}-${s.url}`} className="rchat-sticker-card-wrap">
+                    <button
+                      type="button"
+                      className="rchat-sticker-card"
+                      title={s.title}
+                      onClick={() => onPickSticker({ title: s.title, url: s.url })}
+                    >
+                      <img src={s.previewUrl || s.url} alt={s.title} loading="lazy" decoding="async" />
+                      <span>{s.title}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`rchat-gif-card__fav${starred ? " is-fav" : ""}`}
+                      aria-label={starred ? `Remove ${s.title} from favorites` : `Save ${s.title} to favorites`}
+                      title={starred ? "Remove favorite" : "Favorite"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFavorites(toggleFavoriteSticker(s));
+                      }}
+                    >
+                      <StarIcon filled={starred} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            {hasMore && category !== "Favorites" && (
               <button
-                key={s.key}
                 type="button"
-                className="rchat-sticker-card"
-                title={s.title}
-                onClick={() => onPickSticker({ title: s.title, url: s.url })}
+                className="rchat-popover__more"
+                disabled={loadingMore}
+                onClick={() => setPage((p) => p + 1)}
               >
-                <img src={s.previewUrl} alt={s.title} loading="lazy" decoding="async" />
-                <span>{s.title}</span>
+                {loadingMore ? "Loading…" : "Load more stickers"}
               </button>
-            ))}
-          </div>
+            )}
+          </>
         )}
       </div>
     </div>
@@ -424,51 +547,112 @@ export function StickerPickerPopover({
 /* ───────────── Reaction Picker ───────────── */
 
 interface ReactionPickerProps {
-  customStickers: readonly RefChatCatalogItem[];
-  onPickReaction: (reactionKey: string) => void;
+  onPickReaction: (reaction: { key: string; label: string; url: string }) => void;
   onClose: () => void;
 }
 
 export function ReactionPickerPopover({
-  customStickers,
   onPickReaction,
   onClose,
 }: ReactionPickerProps) {
-  const options = useMemo(() => {
-    const base = BUILTIN_REACTIONS.map((r) => ({
-      key: r.key,
-      label: r.label,
-      url: r.url,
-    }));
-    const custom = customStickers.slice(0, 12).map((s) => ({
-      key: `custom:${s.id}`,
-      label: s.title,
-      url: s.preview_url || s.url,
-    }));
-    return [...base, ...custom];
-  }, [customStickers]);
+  const [query, setQuery] = useState("");
+  const [internetEmotes, setInternetEmotes] = useState<RefChatStickerItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (query.trim()) params.set("q", query.trim());
+        params.set("category", "Memes");
+        const res = await getJson<{ items?: RefChatStickerItem[] }>(
+          `/api/chat/ref/stickers?${params.toString()}`,
+          { signal: ctrl.signal },
+        );
+        if (!ctrl.signal.aborted) {
+          setInternetEmotes(Array.isArray(res.items) ? res.items.slice(0, 24) : []);
+        }
+      } catch {
+        if (!ctrl.signal.aborted) setInternetEmotes([]);
+      } finally {
+        if (!ctrl.signal.aborted) setLoading(false);
+      }
+    }, query.trim() ? 220 : 0);
+
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [query]);
 
   return (
     <div className="rchat-react-popover" role="dialog" aria-label="Add reaction">
       <div className="rchat-react-popover__head">
-        <span>React</span>
+        <span>Reactions</span>
         <button type="button" className="rchat-popover__close" aria-label="Close reactions" onClick={onClose}>
           <CloseIcon size={11} />
         </button>
       </div>
       <div className="rchat-react-popover__grid">
-        {options.map((opt) => (
+        {DISCORD_QUICK_REACTIONS.map((opt) => (
           <button
             key={opt.key}
             type="button"
             className="rchat-react-popover__btn"
             title={opt.label}
             aria-label={`React with ${opt.label}`}
-            onClick={() => onPickReaction(opt.key)}
+            onClick={() => onPickReaction(opt)}
           >
             <img src={opt.url} alt="" width={20} height={20} loading="lazy" decoding="async" />
           </button>
         ))}
+      </div>
+
+      <div className="rchat-react-popover__divider" />
+      <input
+        type="text"
+        className="rchat-react-popover__search"
+        placeholder="Search internet emotes…"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      <div className="rchat-react-popover__emotes">
+        {loading ? (
+          <span className="rchat-react-popover__status">Loading emotes…</span>
+        ) : internetEmotes.length === 0 ? (
+          <span className="rchat-react-popover__status">No emotes found</span>
+        ) : (
+          internetEmotes.map((em) => {
+            const safeKey = em.id.replace(/[^A-Za-z0-9:_-]/g, "_").slice(0, 60);
+            return (
+              <button
+                key={em.id}
+                type="button"
+                className="rchat-react-popover__btn"
+                title={em.title}
+                aria-label={`React with ${em.title}`}
+                onClick={() =>
+                  onPickReaction({
+                    key: safeKey,
+                    label: em.title,
+                    url: em.previewUrl || em.url,
+                  })
+                }
+              >
+                <img
+                  src={em.previewUrl || em.url}
+                  alt=""
+                  width={22}
+                  height={22}
+                  loading="lazy"
+                  decoding="async"
+                />
+              </button>
+            );
+          })
+        )}
       </div>
     </div>
   );

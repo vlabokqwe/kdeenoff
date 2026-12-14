@@ -38,13 +38,29 @@ const DEFAULT_SETTINGS: BlogPageSettings = {
   columns: 3,
 };
 
+const BLOG_DATE_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "long",
+  day: "numeric",
+  year: "numeric",
+});
+
+export function formatBlogDate(ms?: number | null): { label: string; iso: string } | null {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const d = new Date(n);
+  if (Number.isNaN(d.getTime())) return null;
+  return {
+    label: BLOG_DATE_FMT.format(d),
+    iso: d.toISOString().slice(0, 10),
+  };
+}
+
 function BlogCardMedia({ item }: { item: BlogItem }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const posterImg = useImgReady(item.media_poster);
   const posterReady = usePosterReady(item.media_poster);
   const hasVideo = Boolean(item.media_video && !reduceMotion);
-  const hasTitle = Boolean(item.title.trim());
 
   useEffect(() => {
     const box = boxRef.current;
@@ -214,9 +230,9 @@ function BlogCardMedia({ item }: { item: BlogItem }) {
         ref={posterImg.ref}
         className={`blog-card__img${!posterImg.ready ? " is-media-pending" : ""}`}
         src={item.media_poster}
-        alt=""
-        width={640}
-        height={584}
+        alt={item.title || ""}
+        width={1280}
+        height={720}
         loading="lazy"
         onLoad={posterImg.onLoad}
         onError={posterImg.onError}
@@ -232,39 +248,27 @@ function BlogCardMedia({ item }: { item: BlogItem }) {
           src={item.media_video}
         />
       )}
-      {hasTitle && (
-        <>
-          <div className="blog-card__veil" aria-hidden="true" />
-          <div className="blog-card__foot">
-            <h2 className="blog-card__title">{item.title}</h2>
-          </div>
-        </>
-      )}
     </div>
   );
 }
 
-function BlogCardWrapper({
+function BlogCardTarget({
   item,
   referrals,
+  className,
+  themeAttr,
   children,
 }: {
   item: BlogItem;
   referrals: BlogReferralLinks;
+  className: string;
+  themeAttr?: BlogItem["card_theme"];
   children: ReactNode;
 }) {
   const { setChat, setChatMode, setDrawer, openAuthModal } = useUi();
   const rawUrl = item.cta_url.trim();
   const resolvedRef = resolveBlogReferralTarget(rawUrl, referrals);
   const url = resolvedRef || rawUrl;
-  const baseClass = "blog-card";
-  if (!rawUrl || !isSafeBlogTarget(rawUrl)) {
-    return (
-      <div className={baseClass} data-card-theme={item.card_theme}>
-        {children}
-      </div>
-    );
-  }
   const action = parseBlogAction(url);
   if (action) {
     const runAction = () => {
@@ -280,8 +284,8 @@ function BlogCardWrapper({
     return (
       <button
         type="button"
-        className={`${baseClass} blog-card--action`}
-        data-card-theme={item.card_theme}
+        className={`${className}${themeAttr ? " blog-card--action" : ""}`}
+        data-card-theme={themeAttr}
         onClick={runAction}
       >
         {children}
@@ -290,21 +294,51 @@ function BlogCardWrapper({
   }
   if (isInternalBlogUrl(url)) {
     return (
-      <Link className={baseClass} data-card-theme={item.card_theme} to={url}>
+      <Link className={className} data-card-theme={themeAttr} to={url}>
         {children}
       </Link>
     );
   }
   return (
     <a
-      className={baseClass}
-      data-card-theme={item.card_theme}
+      className={className}
+      data-card-theme={themeAttr}
       href={url}
       target="_blank"
       rel="noopener noreferrer"
     >
       {children}
     </a>
+  );
+}
+
+function BlogCardWrapper({
+  item,
+  referrals,
+  children,
+}: {
+  item: BlogItem;
+  referrals: BlogReferralLinks;
+  children: ReactNode;
+}) {
+  const rawUrl = item.cta_url.trim();
+  const baseClass = "blog-card";
+  if (!rawUrl || !isSafeBlogTarget(rawUrl)) {
+    return (
+      <div className={baseClass} data-card-theme={item.card_theme}>
+        {children}
+      </div>
+    );
+  }
+  return (
+    <BlogCardTarget
+      item={item}
+      referrals={referrals}
+      className={baseClass}
+      themeAttr={item.card_theme}
+    >
+      {children}
+    </BlogCardTarget>
   );
 }
 
@@ -456,8 +490,12 @@ export function BlogPage() {
           <div className="blog-grid" data-cols={settings.columns} aria-label="Loading blog">
             {[0, 1, 2].map((i) => (
               <div key={i} className="blog-entry" aria-hidden="true">
-                <div className="blog-card blog-card--skeleton skel" />
+                <div className="blog-card-stage">
+                  <div className="blog-card blog-card--skeleton skel" />
+                </div>
                 <div className="blog-note blog-note--skeleton">
+                  <span className="blog-note__skel-line blog-note__skel-line--date skel" />
+                  <span className="blog-note__skel-line blog-note__skel-line--title skel" />
                   <span className="blog-note__skel-line skel" />
                   <span className="blog-note__skel-line blog-note__skel-line--short skel" />
                 </div>
@@ -478,8 +516,12 @@ export function BlogPage() {
             data-cols={settings.columns}
           >
             {items.map((item, idx) => {
+              const hasTitle = Boolean(item.title.trim());
               const hasFootnote = Boolean(item.footnote.trim());
-              const hasLegacyCta = Boolean(item.cta_url.trim() && isSafeBlogTarget(item.cta_url));
+              const hasCardTarget = Boolean(item.cta_url.trim() && isSafeBlogTarget(item.cta_url));
+              const hasLegacyCta = hasCardTarget;
+              const dateInfo = formatBlogDate(item.published_at || item.created_at);
+              const showBody = hasTitle || hasFootnote || hasLegacyCta;
               const busy = busyId === item.id;
               return (
                 <article
@@ -537,16 +579,38 @@ export function BlogPage() {
                     )}
                   </div>
 
-                  {(hasFootnote || hasLegacyCta) && (
+                  {showBody && (
                     <div className="blog-note">
-                      <div className="blog-note__rich">
-                        <BlogRichText
-                          text={item.footnote}
-                          fallbackCtaLabel={item.cta_label}
-                          fallbackCtaUrl={item.cta_url}
-                          referrals={referrals}
-                        />
-                      </div>
+                      {dateInfo && (
+                        <time className="blog-note__date" dateTime={dateInfo.iso}>
+                          {dateInfo.label}
+                        </time>
+                      )}
+                      {hasTitle && (
+                        <h2 className="blog-note__title">
+                          {hasCardTarget ? (
+                            <BlogCardTarget
+                              item={item}
+                              referrals={referrals}
+                              className="blog-note__title-link"
+                            >
+                              {item.title}
+                            </BlogCardTarget>
+                          ) : (
+                            item.title
+                          )}
+                        </h2>
+                      )}
+                      {(hasFootnote || hasLegacyCta) && (
+                        <div className="blog-note__rich">
+                          <BlogRichText
+                            text={item.footnote}
+                            fallbackCtaLabel={item.cta_label}
+                            fallbackCtaUrl={item.cta_url}
+                            referrals={referrals}
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
                 </article>

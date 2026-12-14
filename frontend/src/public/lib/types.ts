@@ -315,7 +315,16 @@ export interface RefChatGifItem {
   tags: string;
   url: string;
   previewUrl: string;
-  source: "builtin" | "custom" | "klipy" | "giphy";
+  source: "custom" | "7tv" | "klipy" | "giphy";
+}
+
+export interface RefChatStickerItem {
+  id: string;
+  title: string;
+  tags: string;
+  url: string;
+  previewUrl: string;
+  source: "custom" | "noto" | "7tv" | "klipy" | "giphy";
 }
 
 export interface RefChatMessage {

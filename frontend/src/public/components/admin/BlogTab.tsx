@@ -12,6 +12,7 @@ import {
   replaceInlineLinkAt,
   type BlogCtaVariant,
 } from "../../lib/blogFormat";
+import { formatBlogDate } from "../../pages/BlogPage";
 import { useUi } from "../../state/ui";
 import {
   IconArrowDown,
@@ -63,6 +64,10 @@ const ART_PRESETS: readonly {
   { label: "Raffle Tickets", poster: "/img/deco/blog/raffle-tickets.webp", video: "", theme: "sky" },
   { label: "Code KDEENOFF", poster: "/img/deco/blog/code-kdeenoff.webp", video: "", theme: "dark" },
   { label: "Promo Key", poster: "/img/deco/blog/code-neutral.webp", video: "", theme: "indigo" },
+  { label: "Halloween Event", poster: "/img/deco/blog/halloween-bg.webp", video: "", theme: "dark" },
+  { label: "500 Casino Partner", poster: "/img/deco/blog/partner-500.webp", video: "", theme: "coral" },
+  { label: "500 Casino Badges", poster: "/img/deco/blog/partner-500-cards.webp", video: "", theme: "dark" },
+  { label: "500 Casino Studio", poster: "/img/deco/blog/partner-500-studio.webp", video: "", theme: "coral" },
   { label: "Live Race", poster: "/img/deco/dash-live.webp", video: "/img/deco/dash-live.mp4", theme: "sky" },
   { label: "Raffle Burst", poster: "/img/deco/raffle-burst.webp", video: "/img/deco/raffle-burst.mp4", theme: "indigo" },
   { label: "Bonus Burst", poster: "/img/deco/bonus-burst.webp", video: "/img/deco/bonus-burst.mp4", theme: "coral" },
@@ -104,6 +109,23 @@ const DEFAULT_PAGE_SETTINGS: BlogPageSettings = {
   subtitle: "",
   columns: 3,
 };
+
+function toDateInputValue(ms?: number | null): string {
+  const d = ms && Number.isFinite(ms) && ms > 0 ? new Date(ms) : new Date();
+  if (Number.isNaN(d.getTime())) return "";
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function fromDateInputValue(val: string): number | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(val.trim());
+  if (!m) return undefined;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+  const ms = d.getTime();
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
 
 const CTA_VARIANT_OPTIONS: readonly { id: BlogCtaVariant; label: string }[] = [
   { id: "inline", label: "Word" },
@@ -192,6 +214,7 @@ export function BlogTab({ notify, onChanged, onOpenPublicPath }: BlogTabProps) {
   const [ctaLabel, setCtaLabel] = useState("");
   const [ctaUrl, setCtaUrl] = useState("");
   const [sortOrder, setSortOrder] = useState("0");
+  const [publishedDate, setPublishedDate] = useState(() => toDateInputValue(Date.now()));
   const [pinned, setPinned] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -290,6 +313,7 @@ export function BlogTab({ notify, onChanged, onOpenPublicPath }: BlogTabProps) {
     setCtaLabel("");
     setCtaUrl("");
     setSortOrder(String(items.length));
+    setPublishedDate(toDateInputValue(Date.now()));
     setPinned(false);
     setHidden(false);
     setMediaPanelOpen(true);
@@ -306,6 +330,7 @@ export function BlogTab({ notify, onChanged, onOpenPublicPath }: BlogTabProps) {
     setCtaLabel(item.cta_label || "");
     setCtaUrl(item.cta_url || "");
     setSortOrder(String(item.sort_order ?? 0));
+    setPublishedDate(toDateInputValue(item.published_at || item.created_at || Date.now()));
     setPinned(Boolean(item.pinned));
     setHidden(Boolean(item.hidden));
     setMediaPanelOpen(false);
@@ -382,6 +407,7 @@ export function BlogTab({ notify, onChanged, onOpenPublicPath }: BlogTabProps) {
     }
     setSaving(true);
     try {
+      const publishedAtMs = fromDateInputValue(publishedDate);
       const payload = {
         title: title.trim(),
         badge: "",
@@ -392,6 +418,7 @@ export function BlogTab({ notify, onChanged, onOpenPublicPath }: BlogTabProps) {
         cta_label: ctaLabel.trim(),
         cta_url: normalizedCtaUrl,
         sort_order: Number(sortOrder) || 0,
+        ...(publishedAtMs ? { published_at: publishedAtMs } : {}),
         pinned,
         hidden,
       };
@@ -741,7 +768,7 @@ export function BlogTab({ notify, onChanged, onOpenPublicPath }: BlogTabProps) {
                 <input
                   type="text"
                   className="kadm-input kadm-input--compact"
-                  placeholder="Overlay headline on card artwork (or leave empty)"
+                  placeholder="Card headline shown in blog box (or leave empty)"
                   maxLength={140}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -907,6 +934,16 @@ export function BlogTab({ notify, onChanged, onOpenPublicPath }: BlogTabProps) {
                     className="kadm-input kadm-input--compact kadm-input--num"
                     value={sortOrder}
                     onChange={(e) => setSortOrder(e.target.value)}
+                  />
+                </label>
+
+                <label className="kadm-field">
+                  <span className="kadm-field__label">Published Date</span>
+                  <input
+                    type="date"
+                    className="kadm-input kadm-input--compact"
+                    value={publishedDate}
+                    onChange={(e) => setPublishedDate(e.target.value)}
                   />
                 </label>
 
@@ -1086,36 +1123,41 @@ export function BlogTab({ notify, onChanged, onOpenPublicPath }: BlogTabProps) {
                 </div>
               </div>
               <div className="blog-entry">
-                <div className="blog-card" data-card-theme={cardTheme}>
-                  <div className="blog-card__media">
-                    <img
-                      className="blog-card__img"
-                      src={mediaPoster || "/img/deco/raffle-burst.webp"}
-                      alt=""
-                    />
-                    {title.trim() && (
-                      <>
-                        <div className="blog-card__veil" />
-                        <div className="blog-card__foot">
-                          <div className="blog-card__title">{title.trim()}</div>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-                {(footnote.trim() || (ctaUrl.trim() && isSafeBlogTarget(ctaUrl))) && (
-                  <div className="blog-note">
-                    <div className="blog-note__rich">
-                      <BlogRichText
-                        text={footnote}
-                        fallbackCtaLabel={ctaLabel}
-                        fallbackCtaUrl={ctaUrl}
-                        referrals={referrals}
-                        preview
+                <div className="blog-card-stage">
+                  <div className="blog-card" data-card-theme={cardTheme}>
+                    <div className="blog-card__media">
+                      <img
+                        className="blog-card__img"
+                        src={mediaPoster || "/img/deco/raffle-burst.webp"}
+                        alt=""
                       />
                     </div>
                   </div>
-                )}
+                </div>
+                {(title.trim() || footnote.trim() || (ctaUrl.trim() && isSafeBlogTarget(ctaUrl))) && (() => {
+                  const previewDate = formatBlogDate(fromDateInputValue(publishedDate) || Date.now());
+                  return (
+                    <div className="blog-note">
+                      {previewDate && (
+                        <time className="blog-note__date" dateTime={previewDate.iso}>
+                          {previewDate.label}
+                        </time>
+                      )}
+                      {title.trim() && <h2 className="blog-note__title">{title.trim()}</h2>}
+                      {(footnote.trim() || (ctaUrl.trim() && isSafeBlogTarget(ctaUrl))) && (
+                        <div className="blog-note__rich">
+                          <BlogRichText
+                            text={footnote}
+                            fallbackCtaLabel={ctaLabel}
+                            fallbackCtaUrl={ctaUrl}
+                            referrals={referrals}
+                            preview
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           </div>

@@ -2,10 +2,11 @@
  * Ref Chat.
  *   GET  /api/chat/ref                 -> latest messages + eligibility + settings + mentionables + customStickers
  *   POST /api/chat/ref                 -> send message (text, reply, image/GIF/sticker, @mentions)
- *   GET  /api/chat/ref/gifs            -> built-in + custom + optional KLIPY/GIPHY GIF catalog/search
+ *   GET  /api/chat/ref/gifs            -> live internet GIFs (7TV + optional KLIPY/GIPHY) + custom GIFs
+ *   GET  /api/chat/ref/stickers        -> live internet animated stickers (Google Noto 3D + 7TV + optional KLIPY/GIPHY) + custom stickers
  *   POST /api/chat/ref/media           -> upload image or animated GIF
  *   GET  /api/chat/ref/media/:mediaId  -> serve uploaded media bytes
- *   POST /api/chat/ref/:id/reactions   -> toggle message reaction
+ *   POST /api/chat/ref/:id/reactions   -> toggle Discord/internet message reaction
  *   PATCH /api/chat/ref/:id            -> staff edit / pin message
  *   DELETE /api/chat/ref/:id           -> staff delete message
  *   /api/admin/chat/*                  -> admin studio (send as persona, catalog, personas, moderation, settings)
@@ -32,15 +33,17 @@ import { DatabaseService, type BoundStatement, type Row } from "../database/data
 import { buildLeaderboardAvatarUrl } from "../leaderboards/lb-avatar";
 import { SessionService } from "../session/session.service";
 import {
-  BUILTIN_GIFS,
   buildReplyPreview,
   type ChatMediaKind,
   cleanChatMediaKind,
   cleanChatMediaUrl,
+  cleanReactionMediaUrl,
   extractMentions,
-  getBuiltinReaction,
-  isBuiltinStickerUrl,
+  getDiscordQuickReaction,
+  GIF_CATEGORY_QUERIES,
   matchesChatImageMagic,
+  NOTO_ANIMATED_STICKERS,
+  translateMediaQuery,
 } from "./ref-chat-catalog";
 
 export type EligibilityReason =
@@ -110,7 +113,16 @@ export interface GifSearchItem {
   tags: string;
   url: string;
   previewUrl: string;
-  source: "builtin" | "custom" | "klipy" | "giphy";
+  source: "custom" | "7tv" | "klipy" | "giphy";
+}
+
+export interface StickerSearchItem {
+  id: string;
+  title: string;
+  tags: string;
+  url: string;
+  previewUrl: string;
+  source: "custom" | "noto" | "7tv" | "klipy" | "giphy";
 }
 
 const CHAT_SETTING_KEYS = [
@@ -135,9 +147,10 @@ const SIM_CHAT_LINES = [
 ] as const;
 
 const MEDIA_DATA_URL_RE = /^data:(image\/(?:webp|png|jpeg|gif));base64,([A-Za-z0-9+/=]+)$/;
+const REACTION_KEY_RE = /^[A-Za-z0-9:_-]{2,64}$/;
 const MAX_CHAT_MEDIA_BYTES = 1_850_000;
 const MAX_REACTIONS_PER_MSG = 12;
-const GIF_CACHE_TTL_MS = 60_000;
+const MEDIA_CACHE_TTL_MS = 120_000;
 
 function cleanColor(raw: unknown): string {
   const s = asTrimmed(raw);
@@ -235,19 +248,6 @@ function mapReplyFromRow(row: Row): ReplyPayload | null {
   if (!Number.isFinite(replyToId) || replyToId <= 0) return null;
   const liveId = Number(row.live_reply_id);
   if (!Number.isFinite(liveId) || liveId <= 0) {
-    const snapAuthor = String(row.reply_author_name || "").trim();
-    const snapPreview = String(row.reply_preview || "").trim();
-    if (!snapAuthor && !snapPreview) {
-      return {
-        id: replyToId,
-        author_name: "",
-        author_avatar: "",
-        author_color: "",
-        preview: "",
-        media_kind: "",
-        deleted: true,
-      };
-    }
     return {
       id: replyToId,
       author_name: "",
@@ -314,9 +314,30 @@ const MESSAGE_WITH_REPLY_SELECT = `
   LEFT JOIN ref_chat_messages r ON r.id = m.reply_to_id
 `;
 
+const SEVENTV_GQL_QUERY = `
+  query SearchEmotes($query: String!, $page: Int, $limit: Int, $filter: EmoteSearchFilter, $sort: Sort) {
+    emotes(query: $query, page: $page, limit: $limit, filter: $filter, sort: $sort) {
+      items {
+        id
+        name
+        tags
+        host {
+          url
+          files {
+            name
+            width
+            height
+          }
+        }
+      }
+    }
+  }
+`;
+
 @Injectable()
 export class RefChatService {
   private readonly gifSearchCache = new Map<string, { at: number; items: GifSearchItem[] }>();
+  private readonly stickerSearchCache = new Map<string, { at: number; items: StickerSearchItem[] }>();
 
   constructor(
     private readonly config: AppConfig,
@@ -566,10 +587,12 @@ export class RefChatService {
     const rows = await this.db.all<{
       message_id: number;
       reaction_key: string;
+      reaction_label: string;
+      reaction_url: string;
       actor_key: string;
       author_name: string;
     }>(
-      `SELECT message_id, reaction_key, actor_key, author_name
+      `SELECT message_id, reaction_key, reaction_label, reaction_url, actor_key, author_name
        FROM ref_chat_reactions
        WHERE message_id IN (${placeholders})
        ORDER BY id ASC`,
@@ -577,41 +600,16 @@ export class RefChatService {
     );
     if (rows.length === 0) return result;
 
-    const needsCustom = rows.some((r) => String(r.reaction_key || "").startsWith("custom:"));
-    const customMap = new Map<number, { title: string; url: string }>();
-    if (needsCustom) {
-      const customRows = await this.db.all<{ id: number; title: string; url: string; preview_url: string }>(
-        `SELECT id, title, url, preview_url FROM ref_chat_catalog WHERE kind = 'sticker'`,
-      );
-      for (const cr of customRows) {
-        customMap.set(Number(cr.id), {
-          title: String(cr.title || "Sticker"),
-          url: String(cr.preview_url || cr.url || ""),
-        });
-      }
-    }
-
     const viewerActorKey = viewerPersonId ? `p:${viewerPersonId}` : "";
     const grouped = new Map<number, Map<string, ReactionPayload>>();
 
     for (const r of rows) {
       const msgId = Number(r.message_id);
       const key = String(r.reaction_key || "");
-      let label = "";
-      let url = "";
-      const builtin = getBuiltinReaction(key);
-      if (builtin) {
-        label = builtin.label;
-        url = builtin.url;
-      } else if (key.startsWith("custom:")) {
-        const customId = parsePositiveId(key.slice("custom:".length));
-        const found = customId ? customMap.get(customId) : undefined;
-        if (!found || !found.url) continue;
-        label = found.title;
-        url = found.url;
-      } else {
-        continue;
-      }
+      const quick = getDiscordQuickReaction(key);
+      const url = cleanReactionMediaUrl(r.reaction_url) || quick?.url || "";
+      if (!url) continue;
+      const label = String(r.reaction_label || "").trim() || quick?.label || "Reaction";
 
       let msgMap = grouped.get(msgId);
       if (!msgMap) {
@@ -824,18 +822,6 @@ export class RefChatService {
     };
   }
 
-  private async isValidStickerUrl(url: string, allowAnySafeUrl: boolean): Promise<boolean> {
-    if (!url) return false;
-    if (isBuiltinStickerUrl(url)) return true;
-    const custom = await this.db.first<{ id: number }>(
-      `SELECT id FROM ref_chat_catalog WHERE kind = 'sticker' AND (url = ? OR preview_url = ?) LIMIT 1`,
-      url,
-      url,
-    );
-    if (custom) return true;
-    return allowAnySafeUrl;
-  }
-
   private async maybeRunAutoSim(settings: RefChatSettings): Promise<void> {
     if (!settings.autoSimEnabled) return;
     const now = Date.now();
@@ -970,100 +956,133 @@ export class RefChatService {
     });
   }
 
-  async handleGetGifs(req: Request): Promise<HttpResult> {
-    const params = searchParams(req);
-    const q = asTrimmed(params.get("q") || "").slice(0, 80);
-    const category = asTrimmed(params.get("category") || "").slice(0, 32);
-    const qLower = q.toLowerCase();
-    const catLower = category.toLowerCase();
-    const filterByCat = Boolean(catLower && catLower !== "trending" && catLower !== "all");
-
-    const [customRows, settings] = await Promise.all([
-      this.db.all<Row>(
-        `SELECT * FROM ref_chat_catalog
-         WHERE kind = 'gif'
-         ORDER BY sort_order ASC, id DESC
-         LIMIT 80`,
-      ),
-      this.loadChatSettings(),
-    ]);
-
-    const customItems: GifSearchItem[] = customRows.map((r) => {
-      const mapped = mapCatalogRow(r);
-      return {
-        id: `custom-${mapped.id}`,
-        title: mapped.title,
-        category: mapped.category || "Community",
-        tags: mapped.tags,
-        url: mapped.url,
-        previewUrl: mapped.preview_url,
-        source: "custom",
+  private async fetch7tvMedia(opts: {
+    q: string;
+    page: number;
+    mode: "gif" | "sticker";
+    category?: "TOP" | "TRENDING_WEEK" | "GLOBAL";
+    ignoreTags?: boolean;
+  }): Promise<
+    Array<{
+      id: string;
+      title: string;
+      tags: string;
+      url: string;
+      previewUrl: string;
+      width: number;
+      height: number;
+    }>
+  > {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4500);
+    try {
+      const res = await fetch("https://7tv.io/v3/gql", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+        },
+        body: JSON.stringify({
+          query: SEVENTV_GQL_QUERY,
+          variables: {
+            query: opts.q,
+            page: opts.page,
+            limit: 48,
+            filter: {
+              category: opts.category || "TOP",
+              animated: true,
+              zero_width: false,
+              ...(opts.ignoreTags ? { ignore_tags: true } : {}),
+            },
+            sort: { value: "popularity", order: "DESCENDING" },
+          },
+        }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return [];
+      const payload = (await res.json()) as {
+        data?: {
+          emotes?: {
+            items?: Array<{
+              id?: string;
+              name?: string;
+              tags?: string[];
+              host?: {
+                url?: string;
+                files?: Array<{ name?: string; width?: number; height?: number }>;
+              };
+            }>;
+          };
+        };
       };
-    });
 
-    const matchesFilter = (item: GifSearchItem) => {
-      if (filterByCat && item.category.toLowerCase() !== catLower) return false;
-      if (qLower) {
-        const hay = `${item.title} ${item.tags} ${item.category}`.toLowerCase();
-        if (!hay.includes(qLower)) return false;
-      }
-      return true;
-    };
+      const rawItems = payload?.data?.emotes?.items;
+      if (!Array.isArray(rawItems)) return [];
 
-    const filteredCustom = customItems.filter(matchesFilter);
-    const filteredBuiltin: GifSearchItem[] = BUILTIN_GIFS.map((g) => ({ ...g })).filter(matchesFilter);
+      const mapped = rawItems
+        .map((item) => {
+          const id = String(item.id || "").trim();
+          const rawHost = String(item.host?.url || "").trim();
+          if (!id || !rawHost) return null;
+          const base = `https:${rawHost.replace(/^https?:/i, "")}`;
+          const files = Array.isArray(item.host?.files) ? item.host!.files! : [];
+          const f4w = files.find((f) => f.name === "4x.webp");
+          const f4g = files.find((f) => f.name === "4x.gif");
+          const f2w = files.find((f) => f.name === "2x.webp");
+          const mainFile = f4w || f4g;
+          const url = cleanChatMediaUrl(`${base}/${mainFile?.name || "4x.webp"}`);
+          if (!url) return null;
+          const previewUrl = cleanChatMediaUrl(f2w ? `${base}/2x.webp` : url) || url;
+          const width = Number(mainFile?.width || 128);
+          const height = Number(mainFile?.height || 128);
+          return {
+            id,
+            title: String(item.name || "Emote").slice(0, 60),
+            tags: Array.isArray(item.tags) ? item.tags.join(" ") : "",
+            url,
+            previewUrl,
+            width,
+            height,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
 
-    const external = this.resolveExternalGifProvider(settings);
-    const shouldQueryExternal = Boolean(external && (qLower || !filterByCat));
-    let externalItems: GifSearchItem[] = [];
-    let source: "local" | "klipy" | "giphy" = "local";
-
-    if (shouldQueryExternal && external) {
-      const cacheKey = `${external.provider}:${qLower || "__trending__"}`;
-      const cached = this.gifSearchCache.get(cacheKey);
-      if (cached && Date.now() - cached.at < GIF_CACHE_TTL_MS) {
-        externalItems = cached.items;
-        source = external.provider;
+      if (opts.mode === "gif") {
+        mapped.sort((a, b) => {
+          const aWide = a.width >= a.height * 1.15 ? 1 : 0;
+          const bWide = b.width >= b.height * 1.15 ? 1 : 0;
+          return bWide - aWide;
+        });
       } else {
-        try {
-          externalItems =
-            external.provider === "klipy"
-              ? await this.fetchKlipyGifs(external.key, q)
-              : await this.fetchGiphyGifs(external.key, q);
-          if (externalItems.length > 0) {
-            source = external.provider;
-            if (this.gifSearchCache.size >= 60) {
-              const firstKey = this.gifSearchCache.keys().next().value;
-              if (firstKey) this.gifSearchCache.delete(firstKey);
-            }
-            this.gifSearchCache.set(cacheKey, { at: Date.now(), items: externalItems });
-          }
-        } catch {
-          externalItems = [];
-        }
+        mapped.sort((a, b) => {
+          const aSquare = a.width <= a.height * 1.35 ? 1 : 0;
+          const bSquare = b.width <= b.height * 1.35 ? 1 : 0;
+          return bSquare - aSquare;
+        });
       }
+      return mapped;
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
     }
-
-    const items =
-      externalItems.length > 0
-        ? [...filteredCustom, ...externalItems]
-        : [...filteredCustom, ...filteredBuiltin];
-
-    return jsonResponse({
-      items,
-      source,
-      externalEnabled: Boolean(external),
-    });
   }
 
-  private async fetchKlipyGifs(key: string, q: string): Promise<GifSearchItem[]> {
+  private async fetchKlipyGifs(
+    key: string,
+    q: string,
+    page: number,
+    kind: "gif" | "sticker",
+  ): Promise<GifSearchItem[]> {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4000);
+    const timer = setTimeout(() => ctrl.abort(), 4500);
     try {
       const endpoint = q ? "search" : "featured";
       const url =
         `https://api.klipy.com/v2/${endpoint}?key=${encodeURIComponent(key)}` +
         `&limit=24&media_filter=gif,tinygif` +
+        (kind === "sticker" ? "&searchfilter=sticker" : "") +
+        (page > 1 ? `&pos=${(page - 1) * 24}` : "") +
         (q ? `&q=${encodeURIComponent(q)}` : "");
       const res = await fetch(url, {
         headers: { accept: "application/json" },
@@ -1090,7 +1109,7 @@ export class RefChatService {
         if (!mainUrl) continue;
         items.push({
           id: `klipy-${String(r.id || items.length)}`,
-          title: String(r.content_description || r.title || "GIF").slice(0, 60),
+          title: String(r.content_description || r.title || (kind === "sticker" ? "Sticker" : "GIF")).slice(0, 60),
           category: "Trending",
           tags: Array.isArray(r.tags) ? r.tags.join(" ") : "",
           url: mainUrl,
@@ -1104,14 +1123,20 @@ export class RefChatService {
     }
   }
 
-  private async fetchGiphyGifs(key: string, q: string): Promise<GifSearchItem[]> {
+  private async fetchGiphyGifs(
+    key: string,
+    q: string,
+    page: number,
+    kind: "gifs" | "stickers",
+  ): Promise<GifSearchItem[]> {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4000);
+    const timer = setTimeout(() => ctrl.abort(), 4500);
     try {
       const endpoint = q ? "search" : "trending";
+      const offset = Math.max(0, (page - 1) * 24);
       const url =
-        `https://api.giphy.com/v1/gifs/${endpoint}?api_key=${encodeURIComponent(key)}` +
-        `&limit=24&rating=pg-13` +
+        `https://api.giphy.com/v1/${kind}/${endpoint}?api_key=${encodeURIComponent(key)}` +
+        `&limit=24&offset=${offset}&rating=pg-13` +
         (q ? `&q=${encodeURIComponent(q)}` : "");
       const res = await fetch(url, {
         headers: { accept: "application/json" },
@@ -1143,7 +1168,7 @@ export class RefChatService {
         if (!mainUrl) continue;
         items.push({
           id: `giphy-${String(r.id || items.length)}`,
-          title: String(r.title || "GIF").slice(0, 60),
+          title: String(r.title || (kind === "stickers" ? "Sticker" : "GIF")).slice(0, 60),
           category: "Trending",
           tags: "",
           url: mainUrl,
@@ -1155,6 +1180,300 @@ export class RefChatService {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  private setBoundedCache<T>(
+    cache: Map<string, { at: number; items: T[] }>,
+    key: string,
+    items: T[],
+  ): void {
+    if (cache.size >= 80) {
+      const firstKey = cache.keys().next().value;
+      if (firstKey) cache.delete(firstKey);
+    }
+    cache.set(key, { at: Date.now(), items });
+  }
+
+  async handleGetGifs(req: Request): Promise<HttpResult> {
+    const params = searchParams(req);
+    const q = asTrimmed(params.get("q") || "").slice(0, 80);
+    const category = asTrimmed(params.get("category") || "").slice(0, 32);
+    const pageRaw = Number(params.get("page") || 1);
+    const page = Number.isFinite(pageRaw) ? Math.max(1, Math.min(20, Math.trunc(pageRaw))) : 1;
+
+    const qLower = q.toLowerCase();
+    const catLower = category.toLowerCase();
+    const filterByCat = Boolean(catLower && catLower !== "trending" && catLower !== "all");
+    const effectiveQuery = q || (category && GIF_CATEGORY_QUERIES[category]) || "";
+    const translatedQ = translateMediaQuery(effectiveQuery);
+
+    const [customRows, settings] = await Promise.all([
+      page === 1
+        ? this.db.all<Row>(
+            `SELECT * FROM ref_chat_catalog
+             WHERE kind = 'gif'
+             ORDER BY sort_order ASC, id DESC
+             LIMIT 40`,
+          )
+        : Promise.resolve([] as Row[]),
+      this.loadChatSettings(),
+    ]);
+
+    const customItems: GifSearchItem[] = customRows
+      .map((r) => {
+        const mapped = mapCatalogRow(r);
+        return {
+          id: `custom-${mapped.id}`,
+          title: mapped.title,
+          category: mapped.category || "Community",
+          tags: mapped.tags,
+          url: mapped.url,
+          previewUrl: mapped.preview_url,
+          source: "custom" as const,
+        };
+      })
+      .filter((item) => {
+        if (filterByCat && item.category.toLowerCase() !== catLower) return false;
+        if (qLower) {
+          const hay = `${item.title} ${item.tags} ${item.category}`.toLowerCase();
+          if (!hay.includes(qLower)) return false;
+        }
+        return true;
+      });
+
+    const external = this.resolveExternalGifProvider(settings);
+    const providerKey = external ? external.provider : "7tv";
+    const cacheKey = `${providerKey}:${translatedQ.toLowerCase() || "__trending__"}:p${page}`;
+
+    let remoteItems: GifSearchItem[] = [];
+    let source: "custom" | "7tv" | "klipy" | "giphy" = "7tv";
+    const cached = this.gifSearchCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < MEDIA_CACHE_TTL_MS) {
+      remoteItems = cached.items;
+      source = external ? external.provider : "7tv";
+    } else {
+      if (external) {
+        try {
+          remoteItems =
+            external.provider === "klipy"
+              ? await this.fetchKlipyGifs(external.key, translatedQ, page, "gif")
+              : await this.fetchGiphyGifs(external.key, translatedQ, page, "gifs");
+          if (remoteItems.length > 0) source = external.provider;
+        } catch {
+          remoteItems = [];
+        }
+      }
+
+      if (remoteItems.length === 0) {
+        if (!translatedQ && page === 1) {
+          const [weekItems, topItems] = await Promise.all([
+            this.fetch7tvMedia({ q: "", page: 1, mode: "gif", category: "TRENDING_WEEK" }),
+            this.fetch7tvMedia({ q: "", page: 1, mode: "gif", category: "TOP" }),
+          ]);
+          const seen = new Set<string>();
+          const merged: GifSearchItem[] = [];
+          const pushItem = (raw: (typeof weekItems)[number], wideOnly: boolean) => {
+            if (wideOnly && raw.width < raw.height * 1.12) return;
+            if (seen.has(raw.id) || merged.length >= 28) return;
+            seen.add(raw.id);
+            merged.push({
+              id: `7tv-${raw.id}`,
+              title: raw.title,
+              category: "Trending",
+              tags: raw.tags,
+              url: raw.url,
+              previewUrl: raw.previewUrl,
+              source: "7tv",
+            });
+          };
+          for (const it of weekItems) pushItem(it, true);
+          for (const it of topItems) pushItem(it, true);
+          for (const it of weekItems) pushItem(it, false);
+          for (const it of topItems) pushItem(it, false);
+          remoteItems = merged;
+        } else {
+          const fetched = await this.fetch7tvMedia({
+            q: translatedQ,
+            page,
+            mode: "gif",
+            category: "TOP",
+            ignoreTags: translatedQ.toLowerCase() === "cat",
+          });
+          remoteItems = fetched.slice(0, 28).map((it) => ({
+            id: `7tv-${it.id}`,
+            title: it.title,
+            category: category || "Trending",
+            tags: it.tags,
+            url: it.url,
+            previewUrl: it.previewUrl,
+            source: "7tv",
+          }));
+        }
+        source = "7tv";
+      }
+
+      if (remoteItems.length > 0) {
+        this.setBoundedCache(this.gifSearchCache, cacheKey, remoteItems);
+      }
+    }
+
+    const items = page === 1 ? [...customItems, ...remoteItems] : remoteItems;
+    return jsonResponse({
+      items,
+      source: items.length === customItems.length && customItems.length > 0 ? "custom" : source,
+      hasMore: remoteItems.length >= 16,
+      externalEnabled: Boolean(external),
+    });
+  }
+
+  async handleGetStickers(req: Request): Promise<HttpResult> {
+    const params = searchParams(req);
+    const q = asTrimmed(params.get("q") || "").slice(0, 80);
+    const category = asTrimmed(params.get("category") || "").slice(0, 32) || "Trending";
+    const pageRaw = Number(params.get("page") || 1);
+    const page = Number.isFinite(pageRaw) ? Math.max(1, Math.min(20, Math.trunc(pageRaw))) : 1;
+
+    const qLower = q.toLowerCase();
+    const translatedQ = translateMediaQuery(q);
+    const translatedLower = translatedQ.toLowerCase();
+
+    const [customRows, settings] = await Promise.all([
+      page === 1
+        ? this.db.all<Row>(
+            `SELECT * FROM ref_chat_catalog
+             WHERE kind = 'sticker'
+             ORDER BY sort_order ASC, id DESC
+             LIMIT 40`,
+          )
+        : Promise.resolve([] as Row[]),
+      this.loadChatSettings(),
+    ]);
+
+    const customItems: StickerSearchItem[] = customRows
+      .map((r) => {
+        const mapped = mapCatalogRow(r);
+        return {
+          id: `custom-${mapped.id}`,
+          title: mapped.title,
+          tags: mapped.tags,
+          url: mapped.url,
+          previewUrl: mapped.preview_url,
+          source: "custom" as const,
+        };
+      })
+      .filter((item) => {
+        if (!qLower) return true;
+        const hay = `${item.title} ${item.tags}`.toLowerCase();
+        return hay.includes(qLower) || (translatedLower !== qLower && hay.includes(translatedLower));
+      });
+
+    const matchingNoto: StickerSearchItem[] = NOTO_ANIMATED_STICKERS.filter((s) => {
+      if (!qLower) return true;
+      const hay = `${s.title} ${s.tags}`.toLowerCase();
+      return hay.includes(qLower) || (translatedLower !== qLower && hay.includes(translatedLower));
+    });
+
+    if (category === "3D Animated" && !q) {
+      const items = page === 1 ? [...customItems, ...matchingNoto] : [];
+      return jsonResponse({
+        items,
+        source: "noto",
+        hasMore: false,
+      });
+    }
+
+    const external = this.resolveExternalGifProvider(settings);
+    const catLower = category.toLowerCase();
+    let remoteQuery = translatedQ;
+    let ignoreTags = translatedLower === "cat";
+    if (!q) {
+      if (catLower === "pepe") remoteQuery = "peepo";
+      else if (catLower === "cats") {
+        remoteQuery = "cat";
+        ignoreTags = true;
+      } else if (catLower === "anime") remoteQuery = "anime";
+      else remoteQuery = "";
+    }
+
+    const providerKey = external ? external.provider : "7tv";
+    const cacheKey = `${providerKey}:${catLower}:${remoteQuery.toLowerCase() || "__top__"}:p${page}`;
+
+    let remoteStickers: StickerSearchItem[] = [];
+    let source: "noto" | "7tv" | "klipy" | "giphy" | "custom" = "7tv";
+    const cached = this.stickerSearchCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < MEDIA_CACHE_TTL_MS) {
+      remoteStickers = cached.items;
+      source = external ? external.provider : "7tv";
+    } else {
+      if (external && (catLower === "trending" || q)) {
+        try {
+          const extList =
+            external.provider === "klipy"
+              ? await this.fetchKlipyGifs(external.key, remoteQuery, page, "sticker")
+              : await this.fetchGiphyGifs(external.key, remoteQuery, page, "stickers");
+          remoteStickers = extList.map((x) => ({
+            id: x.id,
+            title: x.title,
+            tags: x.tags,
+            url: x.url,
+            previewUrl: x.previewUrl,
+            source: external.provider,
+          }));
+          if (remoteStickers.length > 0) source = external.provider;
+        } catch {
+          remoteStickers = [];
+        }
+      }
+
+      if (remoteStickers.length === 0) {
+        const fetched = await this.fetch7tvMedia({
+          q: remoteQuery,
+          page,
+          mode: "sticker",
+          category: !remoteQuery && catLower === "trending" && page === 1 ? "TRENDING_WEEK" : "TOP",
+          ignoreTags,
+        });
+        remoteStickers = fetched.slice(0, 30).map((it) => ({
+          id: `7tv-${it.id}`,
+          title: it.title,
+          tags: it.tags,
+          url: it.url,
+          previewUrl: it.previewUrl,
+          source: "7tv",
+        }));
+        source = "7tv";
+      }
+
+      if (remoteStickers.length > 0) {
+        this.setBoundedCache(this.stickerSearchCache, cacheKey, remoteStickers);
+      }
+    }
+
+    let combined: StickerSearchItem[] = [];
+    if (page === 1) {
+      combined.push(...customItems);
+      if (q) {
+        combined.push(...matchingNoto.slice(0, 9), ...remoteStickers);
+      } else if (catLower === "trending") {
+        // Interleave Google Noto 3D stickers and live 7TV/external stickers for a rich Discord-like shelf
+        const notoSlice = matchingNoto.slice(0, 12);
+        const maxLen = Math.max(notoSlice.length, remoteStickers.length);
+        for (let i = 0; i < maxLen; i++) {
+          if (i < notoSlice.length) combined.push(notoSlice[i]);
+          if (i < remoteStickers.length) combined.push(remoteStickers[i]);
+        }
+      } else {
+        combined.push(...remoteStickers);
+      }
+    } else {
+      combined = remoteStickers;
+    }
+
+    return jsonResponse({
+      items: combined,
+      source,
+      hasMore: remoteStickers.length >= 16,
+    });
   }
 
   private async storeUploadedMedia(
@@ -1314,11 +1633,6 @@ export class RefChatService {
       roles.permissions.includes("chat_moderate") ||
       roles.permissions.includes("chat_studio");
 
-    if (mediaKind === "sticker") {
-      const validSticker = await this.isValidStickerUrl(mediaUrl, isChatStaff);
-      if (!validSticker) return badRequest("invalid_media");
-    }
-
     if (!isChatStaff) {
       const recent = await this.db.first<{ created_at: number }>(
         `SELECT created_at FROM ref_chat_messages
@@ -1384,19 +1698,40 @@ export class RefChatService {
     });
   }
 
-  private async isValidReactionKey(key: string): Promise<boolean> {
-    if (!key || key.length > 48) return false;
-    if (getBuiltinReaction(key)) return true;
-    if (key.startsWith("custom:")) {
-      const customId = parsePositiveId(key.slice("custom:".length));
-      if (!customId) return false;
-      const row = await this.db.first<{ id: number }>(
-        `SELECT id FROM ref_chat_catalog WHERE id = ? AND kind = 'sticker'`,
-        customId,
-      );
-      return Boolean(row);
+  private async resolveReactionMeta(
+    messageId: number,
+    reactionKey: string,
+    rawLabel: unknown,
+    rawUrl: unknown,
+  ): Promise<{ label: string; url: string } | null> {
+    const quick = getDiscordQuickReaction(reactionKey);
+    if (quick) {
+      return { label: quick.label, url: quick.url };
     }
-    return false;
+    const existingForMsg = await this.db.first<{
+      reaction_label: string;
+      reaction_url: string;
+    }>(
+      `SELECT reaction_label, reaction_url
+       FROM ref_chat_reactions
+       WHERE message_id = ? AND reaction_key = ? AND reaction_url != ''
+       LIMIT 1`,
+      messageId,
+      reactionKey,
+    );
+    if (existingForMsg) {
+      const safeExisting = cleanReactionMediaUrl(existingForMsg.reaction_url);
+      if (safeExisting) {
+        return {
+          label: String(existingForMsg.reaction_label || "Reaction").slice(0, 40),
+          url: safeExisting,
+        };
+      }
+    }
+    const cleanUrl = cleanReactionMediaUrl(rawUrl);
+    if (!cleanUrl) return null;
+    const label = asTrimmed(rawLabel).slice(0, 40) || "Reaction";
+    return { label, url: cleanUrl };
   }
 
   async handleToggleReaction(req: Request, idSeg: string): Promise<HttpResult> {
@@ -1419,7 +1754,7 @@ export class RefChatService {
 
     const body = await readBody(req);
     const reactionKey = asTrimmed(body?.reaction);
-    if (!(await this.isValidReactionKey(reactionKey))) {
+    if (!REACTION_KEY_RE.test(reactionKey)) {
       return badRequest("invalid_reaction");
     }
 
@@ -1441,6 +1776,9 @@ export class RefChatService {
     if (existing) {
       await this.db.run(`DELETE FROM ref_chat_reactions WHERE id = ?`, existing.id);
     } else {
+      const meta = await this.resolveReactionMeta(id, reactionKey, body?.label, body?.url);
+      if (!meta) return badRequest("invalid_reaction");
+
       const distinctRows = await this.db.all<{ reaction_key: string }>(
         `SELECT DISTINCT reaction_key FROM ref_chat_reactions WHERE message_id = ?`,
         id,
@@ -1452,10 +1790,12 @@ export class RefChatService {
       const authorName = this.resolvePersonChatName(person);
       await this.db.run(
         `INSERT OR IGNORE INTO ref_chat_reactions (
-           message_id, reaction_key, actor_key, person_id, author_name, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?)`,
+           message_id, reaction_key, reaction_label, reaction_url, actor_key, person_id, author_name, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         reactionKey,
+        meta.label,
+        meta.url,
         actorKey,
         person.id,
         authorName,
@@ -1706,6 +2046,8 @@ export class RefChatService {
         `SELECT * FROM ref_chat_catalog WHERE id = ?`,
         Number(res.lastRowId),
       );
+      this.gifSearchCache.clear();
+      this.stickerSearchCache.clear();
       await this.audit.audit(actor, "chat.catalog_create", title, { kind: kindRaw, url });
       return jsonResponse({ ok: true, item: row ? mapCatalogRow(row) : null });
     }
@@ -1723,6 +2065,8 @@ export class RefChatService {
         this.db.stmt(`DELETE FROM ref_chat_catalog WHERE id = ?`, id),
         this.db.stmt(`DELETE FROM ref_chat_reactions WHERE reaction_key = ?`, `custom:${id}`),
       ]);
+      this.gifSearchCache.clear();
+      this.stickerSearchCache.clear();
       await this.cleanupOrphanedChatData();
       await this.audit.audit(actor, "chat.catalog_delete", String(id), {
         title: String(existing.title || ""),
@@ -1861,7 +2205,7 @@ export class RefChatService {
 
       if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
       const reactionKey = asTrimmed(body?.reaction);
-      if (!(await this.isValidReactionKey(reactionKey))) {
+      if (!REACTION_KEY_RE.test(reactionKey)) {
         return badRequest("Invalid reaction");
       }
       const authorName = asTrimmed(body?.author_name).slice(0, 48) || "kdeenoff";
@@ -1876,12 +2220,16 @@ export class RefChatService {
       if (existing) {
         await this.db.run(`DELETE FROM ref_chat_reactions WHERE id = ?`, existing.id);
       } else {
+        const meta = await this.resolveReactionMeta(id, reactionKey, body?.label, body?.url);
+        if (!meta) return badRequest("Invalid reaction");
         await this.db.run(
           `INSERT OR IGNORE INTO ref_chat_reactions (
-             message_id, reaction_key, actor_key, person_id, author_name, created_at
-           ) VALUES (?, ?, ?, NULL, ?, ?)`,
+             message_id, reaction_key, reaction_label, reaction_url, actor_key, person_id, author_name, created_at
+           ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`,
           id,
           reactionKey,
+          meta.label,
+          meta.url,
           actorKey,
           authorName,
           Date.now(),
@@ -2049,6 +2397,7 @@ export class RefChatService {
       );
       await this.db.batch(stmts);
       this.gifSearchCache.clear();
+      this.stickerSearchCache.clear();
       await this.audit.audit(actor, "chat.settings", "ref_chat", {
         minWageredCents,
         locked: lockedFlag,

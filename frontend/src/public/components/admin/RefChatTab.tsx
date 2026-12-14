@@ -7,11 +7,15 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from "react";
-import { adminApi, errorCode } from "../../lib/api";
-import { BUILTIN_STICKERS, encodeChatMediaFile } from "../../lib/chatCatalog";
+import { adminApi, errorCode, getJson } from "../../lib/api";
+import { encodeChatMediaFile } from "../../lib/chatCatalog";
 import { renderRefChatContent } from "../../lib/chatFormat";
 import { safeAvatar } from "../../lib/format";
-import { hasAdminPermission, type RefChatMediaKind } from "../../lib/types";
+import {
+  hasAdminPermission,
+  type RefChatMediaKind,
+  type RefChatStickerItem,
+} from "../../lib/types";
 import { useSession } from "../../state/session";
 import {
   IconCheck,
@@ -79,6 +83,9 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
   const [mediaUrl, setMediaUrl] = useState("");
   const [mediaAlt, setMediaAlt] = useState("");
   const [stickerDrawerOpen, setStickerDrawerOpen] = useState(false);
+  const [studioStickerQuery, setStudioStickerQuery] = useState("");
+  const [studioStickers, setStudioStickers] = useState<RefChatStickerItem[]>([]);
+  const [loadingStudioStickers, setLoadingStudioStickers] = useState(false);
   const [uploadingComposeMedia, setUploadingComposeMedia] = useState(false);
   const [sending, setSending] = useState(false);
   const [savingPersona, setSavingPersona] = useState(false);
@@ -142,6 +149,33 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!stickerDrawerOpen) return;
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoadingStudioStickers(true);
+      try {
+        const params = new URLSearchParams({ category: "Trending" });
+        if (studioStickerQuery.trim()) params.set("q", studioStickerQuery.trim());
+        const res = await getJson<{ items?: RefChatStickerItem[] }>(
+          `/api/chat/ref/stickers?${params.toString()}`,
+          { signal: ctrl.signal },
+        );
+        if (!ctrl.signal.aborted) {
+          setStudioStickers(Array.isArray(res.items) ? res.items : []);
+        }
+      } catch {
+        if (!ctrl.signal.aborted) setStudioStickers([]);
+      } finally {
+        if (!ctrl.signal.aborted) setLoadingStudioStickers(false);
+      }
+    }, studioStickerQuery.trim() ? 220 : 0);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [stickerDrawerOpen, studioStickerQuery]);
 
   const applyPersona = (p: AdminChatPersona) => {
     setAuthorName(p.name);
@@ -503,10 +537,6 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
     }
   };
 
-  const customStickers = useMemo(
-    () => catalog.filter((c) => c.kind === "sticker"),
-    [catalog],
-  );
   const activeCatalogItems = useMemo(
     () => catalog.filter((c) => c.kind === catalogTab),
     [catalog, catalogTab],
@@ -779,27 +809,39 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
                 )}
 
                 {stickerDrawerOpen && (
-                  <div className="kadm-chat-sticker-tray">
-                    {[
-                      ...customStickers.map((s) => ({ title: s.title, url: s.url })),
-                      ...BUILTIN_STICKERS.map((s) => ({ title: s.title, url: s.url })),
-                    ].map((s) => (
-                      <button
-                        key={`${s.title}-${s.url}`}
-                        type="button"
-                        className="kadm-chat-sticker-btn"
-                        title={s.title}
-                        onClick={() => {
-                          setMediaKind("sticker");
-                          setMediaUrl(s.url);
-                          setMediaAlt(s.title);
-                          setStickerDrawerOpen(false);
-                        }}
-                      >
-                        <img src={s.url} alt={s.title} loading="lazy" />
-                        <span>{s.title}</span>
-                      </button>
-                    ))}
+                  <div className="kadm-chat-sticker-tray-wrap">
+                    <input
+                      type="text"
+                      className="kadm-input kadm-input--compact"
+                      placeholder="Search internet stickers…"
+                      value={studioStickerQuery}
+                      onChange={(e) => setStudioStickerQuery(e.target.value)}
+                    />
+                    <div className="kadm-chat-sticker-tray">
+                      {loadingStudioStickers ? (
+                        <span className="kadm-muted">Loading stickers…</span>
+                      ) : studioStickers.length === 0 ? (
+                        <span className="kadm-muted">No stickers found</span>
+                      ) : (
+                        studioStickers.map((s) => (
+                          <button
+                            key={`${s.id}-${s.url}`}
+                            type="button"
+                            className="kadm-chat-sticker-btn"
+                            title={s.title}
+                            onClick={() => {
+                              setMediaKind("sticker");
+                              setMediaUrl(s.url);
+                              setMediaAlt(s.title);
+                              setStickerDrawerOpen(false);
+                            }}
+                          >
+                            <img src={s.previewUrl || s.url} alt={s.title} loading="lazy" />
+                            <span>{s.title}</span>
+                          </button>
+                        ))
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

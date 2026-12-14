@@ -24957,7 +24957,7 @@ body:not(.chat-open) .rchat-panel {
 
 .rchat-react-popover {
   align-self: flex-end;
-  width: 232px;
+  width: 272px;
   margin-top: 4px;
   padding: 8px;
   border-radius: 12px;
@@ -24981,14 +24981,57 @@ body:not(.chat-open) .rchat-panel {
 
 .rchat-react-popover__grid {
   display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.rchat-react-popover__divider {
+  height: 1px;
+  margin: 7px 0;
+  background: var(--chrome-line);
+}
+
+.rchat-react-popover__search {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  margin-bottom: 6px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--field-line);
+  background: var(--field);
+  color: var(--ink-blue);
+  font-family: inherit;
+  font-size: 11.5px;
+  outline: none;
+}
+
+.rchat-react-popover__search:focus {
+  border-color: var(--accent);
+}
+
+.rchat-react-popover__emotes {
+  display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 4px;
+  gap: 3px;
+  max-height: 128px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.rchat-react-popover__status {
+  grid-column: 1 / -1;
+  padding: 10px 0;
+  text-align: center;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .rchat-react-popover__btn {
   display: grid;
   place-items: center;
-  height: 32px;
+  height: 30px;
   border-radius: 8px;
   border: 1px solid transparent;
   background: var(--field);
@@ -25596,11 +25639,45 @@ body:not(.chat-open) .rchat-panel {
   gap: 6px;
 }
 
+.rchat-popover__more {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--field-line);
+  background: var(--field);
+  color: var(--ink-blue);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.rchat-popover__more:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--wash-strong);
+}
+
+.rchat-popover__more:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.rchat-sticker-card-wrap {
+  position: relative;
+}
+
+.rchat-sticker-card-wrap:hover .rchat-gif-card__fav {
+  opacity: 1;
+}
+
 .rchat-sticker-card {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  width: 100%;
   padding: 8px 4px;
   border-radius: 10px;
   border: 1px solid var(--chrome-line);
@@ -25903,8 +25980,8 @@ html:not([data-theme="dark"]) .site--blog .title {
 .blog-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 24px;
-  align-items: start;
+  gap: 20px;
+  align-items: stretch;
 }
 
 .blog-grid[data-cols="2"] {
@@ -25935,8 +26012,19 @@ html:not([data-theme="dark"]) .site--blog .title {
 .blog-entry {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0;
   min-width: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--sheet);
+  border: 1px solid color-mix(in srgb, var(--field-line) 75%, transparent);
+  box-shadow: 0 10px 26px -16px var(--card-drop);
+  transition: border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+
+.blog-entry:hover {
+  border-color: var(--field-line);
+  box-shadow: 0 14px 30px -14px var(--card-drop);
 }
 
 .blog-grid.is-revealed .blog-entry {
@@ -25945,6 +26033,8 @@ html:not([data-theme="dark"]) .site--blog .title {
 
 .blog-card-stage {
   position: relative;
+  flex: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--field-line) 55%, transparent);
 }
 
 .blog-card {
@@ -25954,8 +26044,8 @@ html:not([data-theme="dark"]) .site--blog .title {
   min-height: 0;
   padding: 0;
   border: 0;
-  aspect-ratio: 250 / 228;
-  border-radius: 22px;
+  aspect-ratio: 16 / 9;
+  border-radius: 0;
   overflow: hidden;
   color: #fff;
   text-align: left;
@@ -26068,6 +26158,14 @@ html:not([data-theme="dark"]) .site--blog .title {
   pointer-events: none;
 }
 
+.blog-card__img {
+  transition: transform 0.32s var(--ease);
+}
+
+:is(a.blog-card, button.blog-card):hover .blog-card__img {
+  transform: scale(1.025);
+}
+
 .blog-card__media video {
   opacity: 0;
   transition: opacity 0.2s var(--ease);
@@ -26112,28 +26210,77 @@ html:not([data-theme="dark"]) .site--blog .title {
 
 .blog-note {
   position: relative;
-  display: block;
-  padding: 2px 2px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: 1;
+  padding: 15px 18px 18px;
   background: transparent;
   border: 0;
   box-shadow: none;
 }
 
+.blog-note__date {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  color: #b77400;
+}
+
+html[data-theme="dark"] .blog-note__date,
+.kadm-blog-preview[data-preview-theme="dark"] .blog-note__date {
+  color: var(--hue-amber);
+}
+
+.blog-note__title {
+  margin: 0;
+  color: var(--ink-blue);
+  font-size: clamp(16px, 1.35vw, 18px);
+  font-weight: 800;
+  line-height: 1.28;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+.blog-note__title-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.16s var(--ease);
+}
+
+.blog-note__title-link:hover,
+.blog-note__title-link:focus-visible {
+  color: var(--accent);
+}
+
 .blog-note__rich {
   display: grid;
-  gap: 10px;
-  color: var(--ink-blue);
-  font-size: 14.5px;
-  line-height: 1.62;
+  gap: 8px;
+  color: color-mix(in srgb, var(--ink-blue) 74%, var(--ink-soft));
+  font-size: 13.75px;
+  line-height: 1.56;
   overflow-wrap: anywhere;
+}
+
+.blog-note__rich :is(.blog-rich-h1, .blog-rich-h2, .blog-rich-heading, .blog-inline-strong) {
+  color: var(--ink-blue);
 }
 
 .blog-note__text {
   margin: 0;
   color: inherit;
-  font-size: 14.5px;
+  font-size: 13.75px;
   font-weight: 500;
-  line-height: 1.62;
+  line-height: 1.56;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -26430,7 +26577,9 @@ html:not([data-theme="dark"]) .site--blog .title {
 }
 
 .blog-card--skeleton {
-  min-height: 220px;
+  aspect-ratio: 16 / 9;
+  min-height: 0;
+  border-radius: 0;
 }
 
 .blog-note--skeleton {
@@ -26443,6 +26592,17 @@ html:not([data-theme="dark"]) .site--blog .title {
   width: 100%;
   height: 13px;
   border-radius: 6px;
+}
+
+.blog-note__skel-line--date {
+  width: 34%;
+  height: 11px;
+}
+
+.blog-note__skel-line--title {
+  width: 78%;
+  height: 17px;
+  margin-bottom: 2px;
 }
 
 .blog-note__skel-line--short {
@@ -27389,11 +27549,16 @@ html:not([data-theme="dark"]) .site--blog .title {
   white-space: nowrap;
 }
 
+.kadm-chat-sticker-tray-wrap {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
 .kadm-chat-sticker-tray {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
   gap: 6px;
-  margin-top: 8px;
   padding: 8px;
   max-height: 220px;
   overflow-y: auto;

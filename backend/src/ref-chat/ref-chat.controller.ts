@@ -38,6 +38,17 @@ export class RefChatController {
     send(res, m === "HEAD" ? { ...result, body: null } : result);
   }
 
+  @All("stickers")
+  async stickers(@Req() req: Request, @Res() res: Response): Promise<void> {
+    const m = req.method.toUpperCase();
+    if (m !== "GET" && m !== "HEAD") {
+      send(res, methodNotAllowed(req.method));
+      return;
+    }
+    const result = await this.chat.handleGetStickers(req);
+    send(res, m === "HEAD" ? { ...result, body: null } : result);
+  }
+
   @All("media")
   async uploadMedia(@Req() req: Request, @Res() res: Response): Promise<void> {
     if (req.method.toUpperCase() !== "POST") {

@@ -450,6 +450,12 @@ export default {
           }
           return toWebResponse(await services.refChat.handleGetGifs(req), method);
         }
+        if (cleanApi === "/api/chat/ref/stickers") {
+          if (method !== "GET" && method !== "HEAD") {
+            return toWebResponse(methodNotAllowed(req.method), method);
+          }
+          return toWebResponse(await services.refChat.handleGetStickers(req), method);
+        }
         if (cleanApi === "/api/chat/ref/media") {
           if (method !== "POST") {
             return toWebResponse(methodNotAllowed(req.method), method);

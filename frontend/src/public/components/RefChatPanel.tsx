@@ -17,7 +17,6 @@ import { kickColor, renderRefChatContent } from "../lib/chatFormat";
 import { safeAvatar } from "../lib/format";
 import {
   hasAdminPermission,
-  type RefChatCatalogItem,
   type RefChatEligibility,
   type RefChatGifItem,
   type RefChatMediaKind,
@@ -232,7 +231,6 @@ export function RefChatPanel({
     minWageredCents: 1,
   });
   const [mentionables, setMentionables] = useState<RefChatMentionUser[]>([]);
-  const [customStickers, setCustomStickers] = useState<RefChatCatalogItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [draft, setDraft] = useState("");
@@ -331,7 +329,6 @@ export function RefChatPanel({
         setEligibility(res.eligibility || null);
         if (res.settings) setSettings(res.settings);
         if (Array.isArray(res.mentionables)) setMentionables(res.mentionables);
-        if (Array.isArray(res.customStickers)) setCustomStickers(res.customStickers);
 
         const newestId = incoming.reduce((max, m) => (m.id > max ? m.id : max), 0);
         if (activeRef.current) {
@@ -675,13 +672,20 @@ export function RefChatPanel({
     }
   };
 
-  const handleToggleReaction = async (messageId: number, reactionKey: string) => {
+  const handleToggleReaction = async (
+    messageId: number,
+    reaction: { key: string; label?: string; url?: string },
+  ) => {
     if (!eligibility?.canWrite) return;
     setReactPopoverMsgId(null);
     try {
       const res = await postJson<{ ok?: boolean; reactions?: RefChatReaction[] }>(
         `/api/chat/ref/${messageId}/reactions`,
-        { reaction: reactionKey },
+        {
+          reaction: reaction.key,
+          ...(reaction.label ? { label: reaction.label } : {}),
+          ...(reaction.url ? { url: reaction.url } : {}),
+        },
       );
       if (Array.isArray(res.reactions)) {
         setMessages((prev) =>
@@ -1191,7 +1195,13 @@ export function RefChatPanel({
                         disabled={!eligibility?.canWrite}
                         title={formatReactionTooltip(r)}
                         tabIndex={chatOpen && active ? 0 : -1}
-                        onClick={() => void handleToggleReaction(msg.id, r.key)}
+                        onClick={() =>
+                          void handleToggleReaction(msg.id, {
+                            key: r.key,
+                            label: r.label,
+                            url: r.url,
+                          })
+                        }
                       >
                         <img src={r.url} alt="" width={16} height={16} loading="lazy" decoding="async" />
                         <span>{r.count}</span>
@@ -1216,8 +1226,7 @@ export function RefChatPanel({
 
                 {isReactOpen && (
                   <ReactionPickerPopover
-                    customStickers={customStickers}
-                    onPickReaction={(key) => void handleToggleReaction(msg.id, key)}
+                    onPickReaction={(reaction) => void handleToggleReaction(msg.id, reaction)}
                     onClose={() => setReactPopoverMsgId(null)}
                   />
                 )}
@@ -1265,7 +1274,6 @@ export function RefChatPanel({
 
             {activePopover === "sticker" && (
               <StickerPickerPopover
-                customStickers={customStickers}
                 onPickSticker={(sticker) => {
                   void sendMessagePayload({
                     content: "",

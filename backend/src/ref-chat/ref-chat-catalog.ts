@@ -1,182 +1,192 @@
 export type ChatMediaKind = "" | "image" | "gif" | "sticker";
 
-export type GifCategory = "Wins" | "Hype" | "Reactions" | "Raffles";
-
-export interface BuiltinGifItem {
-  id: string;
-  title: string;
-  category: GifCategory;
-  tags: string;
-  url: string;
-  previewUrl: string;
-  source: "builtin";
-}
-
-export interface BuiltinStickerItem {
-  id: string;
-  title: string;
-  url: string;
-}
-
-export interface BuiltinReactionItem {
+export interface DiscordQuickReaction {
   key: string;
   label: string;
   url: string;
 }
 
-export const BUILTIN_GIFS: readonly BuiltinGifItem[] = [
-  {
-    id: "builtin-jackpot-burst",
-    title: "Jackpot Burst",
-    category: "Wins",
-    tags: "jackpot win bonus burst celebration max win",
-    url: "/img/chat/gifs/jackpot-burst.gif",
-    previewUrl: "/img/chat/gifs/jackpot-burst.gif",
-    source: "builtin",
-  },
-  {
-    id: "builtin-raffle-spin",
-    title: "Raffle Spin",
-    category: "Raffles",
-    tags: "raffle spin drum giveaway ticket luck",
-    url: "/img/chat/gifs/raffle-spin.gif",
-    previewUrl: "/img/chat/gifs/raffle-spin.gif",
-    source: "builtin",
-  },
-  {
-    id: "builtin-prize-drop",
-    title: "Prize Drop",
-    category: "Wins",
-    tags: "prize drop cash bag coins reward",
-    url: "/img/chat/gifs/prize-drop.gif",
-    previewUrl: "/img/chat/gifs/prize-drop.gif",
-    source: "builtin",
-  },
-  {
-    id: "builtin-live-race",
-    title: "Live Race",
-    category: "Hype",
-    tags: "race leaderboard live grind wager",
-    url: "/img/chat/gifs/live-race.gif",
-    previewUrl: "/img/chat/gifs/live-race.gif",
-    source: "builtin",
-  },
-  {
-    id: "builtin-leprechaun-laugh",
-    title: "Leprechaun Laugh",
-    category: "Reactions",
-    tags: "laugh lol haha funny troll",
-    url: "/img/chat/gifs/leprechaun-laugh.gif",
-    previewUrl: "/img/chat/gifs/leprechaun-laugh.gif",
-    source: "builtin",
-  },
-  {
-    id: "builtin-leprechaun-coin",
-    title: "Gold Coin Flip",
-    category: "Wins",
-    tags: "coin gold rich luck money",
-    url: "/img/chat/gifs/leprechaun-coin.gif",
-    previewUrl: "/img/chat/gifs/leprechaun-coin.gif",
-    source: "builtin",
-  },
-  {
-    id: "builtin-leprechaun-rage",
-    title: "Tilt Rage",
-    category: "Reactions",
-    tags: "rage angry rip tilt ripper",
-    url: "/img/chat/gifs/leprechaun-rage.gif",
-    previewUrl: "/img/chat/gifs/leprechaun-rage.gif",
-    source: "builtin",
-  },
-  {
-    id: "builtin-leprechaun-tip",
-    title: "Hat Tip GG",
-    category: "Reactions",
-    tags: "gg hat tip respect salute",
-    url: "/img/chat/gifs/leprechaun-tip.gif",
-    previewUrl: "/img/chat/gifs/leprechaun-tip.gif",
-    source: "builtin",
-  },
-  {
-    id: "builtin-zeus-raccoon",
-    title: "Zeus Multiplier",
-    category: "Hype",
-    tags: "zeus lightning multi hype olympus",
-    url: "/img/chat/gifs/zeus-raccoon.gif",
-    previewUrl: "/img/chat/gifs/zeus-raccoon.gif",
-    source: "builtin",
-  },
-  {
-    id: "builtin-highroller-raccoon",
-    title: "Highroller Vibes",
-    category: "Hype",
-    tags: "highroller vip flex cool raccoon",
-    url: "/img/chat/gifs/highroller-raccoon.gif",
-    previewUrl: "/img/chat/gifs/highroller-raccoon.gif",
-    source: "builtin",
-  },
-  {
-    id: "builtin-vamp-raccoon",
-    title: "Night Grind",
-    category: "Reactions",
-    tags: "vamp night late stream lurk",
-    url: "/img/chat/gifs/vamp-raccoon.gif",
-    previewUrl: "/img/chat/gifs/vamp-raccoon.gif",
-    source: "builtin",
-  },
-  {
-    id: "builtin-arcade-mascot",
-    title: "Arcade Mascot",
-    category: "Raffles",
-    tags: "mascot ape monkey kdeenoff stream",
-    url: "/img/chat/gifs/arcade-mascot.gif",
-    previewUrl: "/img/chat/gifs/arcade-mascot.gif",
-    source: "builtin",
-  },
+export interface NotoStickerItem {
+  id: string;
+  title: string;
+  tags: string;
+  url: string;
+  previewUrl: string;
+  source: "noto";
+}
+
+export const DISCORD_QUICK_REACTIONS: readonly DiscordQuickReaction[] = [
+  { key: "tw:1f525", label: "Fire", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f525.svg" },
+  { key: "tw:1f602", label: "LOL", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f602.svg" },
+  { key: "tw:2764", label: "Heart", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/2764.svg" },
+  { key: "tw:1f480", label: "Skull", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f480.svg" },
+  { key: "tw:1f62d", label: "Cry", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f62d.svg" },
+  { key: "tw:1f440", label: "Eyes", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f440.svg" },
+  { key: "tw:1f44d", label: "Like", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f44d.svg" },
+  { key: "tw:1f44e", label: "Dislike", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f44e.svg" },
+  { key: "tw:1f389", label: "Party", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f389.svg" },
+  { key: "tw:1f4af", label: "100", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f4af.svg" },
+  { key: "tw:1f921", label: "Clown", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f921.svg" },
+  { key: "tw:1f64f", label: "Pray", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f64f.svg" },
+  { key: "tw:1f451", label: "Crown", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f451.svg" },
+  { key: "tw:1f48e", label: "Gem", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f48e.svg" },
+  { key: "tw:1f680", label: "Rocket", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f680.svg" },
+  { key: "tw:1f4b8", label: "Money", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f4b8.svg" },
 ];
 
-export const BUILTIN_STICKERS: readonly BuiltinStickerItem[] = [
-  { id: "kdeenoff-boss", title: "KDeenOff Boss", url: "/img/deco/mascot-monkey.webp" },
-  { id: "locked-in", title: "Locked In", url: "/img/deco/mascot-close.webp" },
-  { id: "arcade-hype", title: "Jackpot Ape", url: "/img/cabinet/mascot.webp" },
-  { id: "lucky-leprechaun", title: "Lucky Gold", url: "/img/hero/offline-leprechaun.webp" },
-  { id: "zeus-bolt", title: "Zeus Multi", url: "/img/partners/zeus-raccoon.webp" },
-  { id: "highroller", title: "Highroller", url: "/img/partners/stake-raccoon.webp" },
-  { id: "night-vamp", title: "Night Grind", url: "/img/partners/vamp-raccoon.webp" },
-  { id: "max-treasure", title: "Max Win Chest", url: "/img/hero/treasure.webp" },
-  { id: "prize-bag", title: "Bag Secured", url: "/img/lb/prize-pile.webp" },
-  { id: "coin-stack", title: "Stacking Up", url: "/img/deco/coin-stack.webp" },
-  { id: "royal-crown", title: "Crown King", url: "/img/cabinet/crown.webp" },
-  { id: "diamond-gem", title: "Diamond", url: "/img/cabinet/gem.webp" },
-  { id: "lucky-dice", title: "Roll Dice", url: "/img/deco/dice.webp" },
-  { id: "all-in-chip", title: "All In", url: "/img/deco/chip.webp" },
-  { id: "raffle-drum", title: "Spin Drum", url: "/img/raffle/drum.webp" },
-  { id: "champ-cup", title: "#1 Trophy", url: "/img/lb/cup-1.webp" },
+const NOTO_BASE = "https://fonts.gstatic.com/s/e/notoemoji/latest";
+
+const RAW_NOTO_STICKERS: readonly [string, string, string][] = [
+  ["1f525", "Fire", "fire lit hype flame огонь хайп горит"],
+  ["1f602", "Laughing Tears", "lol laugh funny haha смех ржу лол хаха"],
+  ["1f923", "ROFL", "rofl laugh dying lol ржу смешно"],
+  ["1f480", "Skull", "skull dead rip bro череп мертв рип"],
+  ["1f92f", "Mind Blown", "mind blown shock omg шок офигеть взрыв"],
+  ["1f973", "Party Time", "party celebrate hype праздник вечеринка ура"],
+  ["1f911", "Money Jackpot", "money rich cash win деньги кэш бабки"],
+  ["1f4b8", "Flying Cash", "cash money win pay бабки деньги кэш"],
+  ["1f62d", "Crying Loudly", "cry sad sob rip плач грустно рыдаю"],
+  ["1f440", "Watching Eyes", "eyes look sus watch глаза смотрю"],
+  ["1fae1", "Salute Respect", "salute gg respect салют уважение"],
+  ["1f921", "Clown", "clown troll meme клоун кринж"],
+  ["1f451", "Royal Crown", "crown king boss win корона король победа"],
+  ["1f48e", "Diamond Gem", "gem diamond flex алмаз гем"],
+  ["1f680", "To The Moon", "rocket moon hype go ракета туземун го"],
+  ["2764_fe0f_200d_1f525", "Heart on Fire", "love fire heart сердце любовь огонь"],
+  ["1f4af", "100 Percent", "100 real facts сотка база"],
+  ["1f44f", "Applause", "clap bravo gg хлоп аплодисменты браво"],
+  ["1f3c6", "Champion Trophy", "trophy win champ gg кубок победа чемпион"],
+  ["1f60e", "Cool Shades", "cool swag chill крутой очки чилл"],
+  ["1f92c", "Tilt Rage", "rage angry mad tilt злой рейдж горит бомбит"],
+  ["1f976", "Ice Cold", "cold freeze ice мороз холод"],
+  ["1fae0", "Melting", "melt cringe awkward плавлюсь кринж"],
+  ["1f47b", "Ghost", "ghost lurk boo призрак"],
+  ["1f389", "Confetti", "confetti win party ура салют победа"],
+  ["1f64f", "Please / Thanks", "pray please thanks спасибо пожалуйста"],
+  ["1f91d", "Deal Handshake", "deal handshake gg рукопожатие сделка"],
+  ["26a1", "Lightning", "zap fast hype молния энергия"],
+  ["1f3af", "Bullseye", "target bullseye hit цель точно"],
+  ["1f631", "Shocked Scream", "shock scream omg шок крик страшно"],
 ];
 
-export const BUILTIN_REACTIONS: readonly BuiltinReactionItem[] = [
-  { key: "crown", label: "Crown", url: "/img/icons/crown.webp" },
-  { key: "trophy", label: "GG", url: "/img/icons/trophy.webp" },
-  { key: "gem", label: "Gem", url: "/img/cabinet/gem.webp" },
-  { key: "coins", label: "Cash", url: "/img/cabinet/coins.webp" },
-  { key: "spins", label: "Spins", url: "/img/icons/spins.webp" },
-  { key: "star", label: "Hype", url: "/img/icons/star.webp" },
-  { key: "gift", label: "Bonus", url: "/img/icons/gift.webp" },
-  { key: "vip", label: "VIP", url: "/img/icons/vip.webp" },
-  { key: "dice", label: "Lucky", url: "/img/deco/dice.webp" },
-  { key: "monkey", label: "KDeenOff", url: "/img/deco/mascot-close.webp" },
-  { key: "raffle", label: "Raffle", url: "/img/icons/raffle.webp" },
-  { key: "kick", label: "Stream", url: "/img/icons/kick.webp" },
+export const NOTO_ANIMATED_STICKERS: readonly NotoStickerItem[] = RAW_NOTO_STICKERS.map(
+  ([code, title, tags]) => {
+    const url = `${NOTO_BASE}/${code}/512.webp`;
+    return {
+      id: `noto-${code}`,
+      title,
+      tags,
+      url,
+      previewUrl: url,
+      source: "noto",
+    };
+  },
+);
+
+export const GIF_CATEGORY_QUERIES: Readonly<Record<string, string>> = {
+  LOL: "laugh",
+  Hype: "letsgo",
+  Win: "win",
+  Money: "money",
+  Cats: "cat",
+  Pepe: "pepe",
+  Dance: "dance",
+  Shocked: "shocked",
+  Rage: "rage",
+  Sad: "sad",
+  Clap: "clap",
+  Chad: "gigachad",
+};
+
+const RU_QUERY_MAP: readonly [string, string][] = [
+  ["котик", "cat"],
+  ["кошк", "cat"],
+  ["кот", "cat"],
+  ["собак", "dog"],
+  ["пес", "dog"],
+  ["пепе", "pepe"],
+  ["лягуш", "pepe"],
+  ["смех", "laugh"],
+  ["ржу", "laugh"],
+  ["лол", "laugh"],
+  ["хах", "laugh"],
+  ["плач", "sad"],
+  ["груст", "sad"],
+  ["рыда", "sad"],
+  ["танц", "dance"],
+  ["танец", "dance"],
+  ["вайб", "dance"],
+  ["побед", "win"],
+  ["вин", "win"],
+  ["ура", "win"],
+  ["деньг", "money"],
+  ["бабл", "money"],
+  ["бабк", "money"],
+  ["кэш", "money"],
+  ["богат", "money"],
+  ["огон", "letsgo"],
+  ["хайп", "letsgo"],
+  ["го", "letsgo"],
+  ["шок", "shocked"],
+  ["офиг", "shocked"],
+  ["че", "shocked"],
+  ["что", "shocked"],
+  ["злой", "rage"],
+  ["рейдж", "rage"],
+  ["горит", "rage"],
+  ["бомбит", "rage"],
+  ["хлоп", "clap"],
+  ["аплодис", "clap"],
+  ["браво", "clap"],
+  ["гигачад", "gigachad"],
+  ["чад", "gigachad"],
+  ["база", "gigachad"],
+  ["клоун", "clown"],
+  ["череп", "skull"],
+  ["мертв", "skull"],
+  ["сердц", "love"],
+  ["любов", "love"],
+  ["сон", "sleep"],
+  ["сплю", "sleep"],
+  ["спать", "sleep"],
+  ["аниме", "anime"],
+  ["привет", "hello"],
+  ["ку", "hello"],
+  ["пока", "bye"],
+  ["спасиб", "thanks"],
+  ["обезьян", "monkey"],
+  ["макак", "monkey"],
+  ["енот", "pedro"],
+  ["кринж", "cringe"],
+  ["фейспалм", "facepalm"],
+  ["дума", "think"],
+  ["ждет", "wait"],
+  ["жду", "wait"],
 ];
 
-const BUILTIN_STICKER_URL_SET = new Set(BUILTIN_STICKERS.map((s) => s.url));
-const BUILTIN_REACTION_MAP = new Map(BUILTIN_REACTIONS.map((r) => [r.key, r]));
+export function translateMediaQuery(raw: string): string {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  if (!/[а-яё]/i.test(clean)) return clean;
+  const lower = clean.toLowerCase();
+  for (const [stem, en] of RU_QUERY_MAP) {
+    if (lower.includes(stem)) return en;
+  }
+  return clean;
+}
+
+const DISCORD_REACTION_MAP = new Map(DISCORD_QUICK_REACTIONS.map((r) => [r.key, r]));
 
 const SAFE_LOCAL_MEDIA_RE = /^\/api\/chat\/ref\/media\/[1-9]\d*$/;
 const SAFE_BLOG_MEDIA_RE = /^\/api\/blog\/media\/[1-9]\d*$/;
 const SAFE_STATIC_IMG_RE = /^\/img\/[A-Za-z0-9_./-]+\.(?:webp|png|jpg|jpeg|gif)$/i;
 const SAFE_HTTPS_EXT_RE = /\.(?:gif|webp|png|jpg|jpeg)$/i;
+const TWEMOJI_SVG_RE =
+  /^https:\/\/cdn\.jsdelivr\.net\/gh\/jdecked\/twemoji@15\.1\.0\/assets\/svg\/[0-9a-f_-]+\.svg$/i;
+
 const TRUSTED_MEDIA_DOMAINS = [
+  "7tv.app",
+  "gstatic.com",
   "giphy.com",
   "klipy.com",
   "tenor.com",
@@ -240,12 +250,14 @@ export function cleanChatMediaUrl(raw: unknown): string {
   return "";
 }
 
-export function isBuiltinStickerUrl(url: string): boolean {
-  return BUILTIN_STICKER_URL_SET.has(url);
+export function cleanReactionMediaUrl(raw: unknown): string {
+  const s = String(raw ?? "").trim();
+  if (TWEMOJI_SVG_RE.test(s)) return s;
+  return cleanChatMediaUrl(s);
 }
 
-export function getBuiltinReaction(key: string): BuiltinReactionItem | undefined {
-  return BUILTIN_REACTION_MAP.get(key);
+export function getDiscordQuickReaction(key: string): DiscordQuickReaction | undefined {
+  return DISCORD_REACTION_MAP.get(key);
 }
 
 export function matchesChatImageMagic(mime: string, buf: Uint8Array): boolean {

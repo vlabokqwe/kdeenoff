@@ -26,6 +26,7 @@ import m0025 from "../migrations/0025_rename_followers_chat_to_gamble_chat.sql";
 import m0026 from "../migrations/0026_rename_gamble_chat_to_ref_chat.sql";
 import m0027 from "../migrations/0027_ref_chat_rich_features.sql";
 import m0028 from "../migrations/0028_blog_header_title.sql";
+import m0029 from "../migrations/0029_ref_chat_internet_media.sql";
 import type { CfD1Database } from "./d1-database";
 
 const D1_MIGRATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS d1_migrations(
@@ -63,6 +64,7 @@ const MIGRATIONS: readonly { name: string; sql: string }[] = [
   { name: "0026_rename_gamble_chat_to_ref_chat.sql", sql: m0026 },
   { name: "0027_ref_chat_rich_features.sql", sql: m0027 },
   { name: "0028_blog_header_title.sql", sql: m0028 },
+  { name: "0029_ref_chat_internet_media.sql", sql: m0029 },
 ];
 
 /**

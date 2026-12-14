@@ -1,12 +1,6 @@
-import type { RefChatGifItem } from "./types";
+import type { RefChatGifItem, RefChatStickerItem } from "./types";
 
-export interface BuiltinSticker {
-  id: string;
-  title: string;
-  url: string;
-}
-
-export interface BuiltinReaction {
+export interface DiscordQuickReaction {
   key: string;
   label: string;
   url: string;
@@ -15,49 +9,55 @@ export interface BuiltinReaction {
 export const GIF_CATEGORIES = [
   "Trending",
   "Favorites",
-  "Wins",
+  "LOL",
   "Hype",
-  "Reactions",
-  "Raffles",
+  "Win",
+  "Money",
+  "Cats",
+  "Pepe",
+  "Dance",
+  "Shocked",
+  "Rage",
+  "Sad",
+  "Clap",
+  "Chad",
 ] as const;
 
 export type GifCategoryTab = (typeof GIF_CATEGORIES)[number];
 
-export const BUILTIN_STICKERS: readonly BuiltinSticker[] = [
-  { id: "kdeenoff-boss", title: "KDeenOff Boss", url: "/img/deco/mascot-monkey.webp" },
-  { id: "locked-in", title: "Locked In", url: "/img/deco/mascot-close.webp" },
-  { id: "arcade-hype", title: "Jackpot Ape", url: "/img/cabinet/mascot.webp" },
-  { id: "lucky-leprechaun", title: "Lucky Gold", url: "/img/hero/offline-leprechaun.webp" },
-  { id: "zeus-bolt", title: "Zeus Multi", url: "/img/partners/zeus-raccoon.webp" },
-  { id: "highroller", title: "Highroller", url: "/img/partners/stake-raccoon.webp" },
-  { id: "night-vamp", title: "Night Grind", url: "/img/partners/vamp-raccoon.webp" },
-  { id: "max-treasure", title: "Max Win Chest", url: "/img/hero/treasure.webp" },
-  { id: "prize-bag", title: "Bag Secured", url: "/img/lb/prize-pile.webp" },
-  { id: "coin-stack", title: "Stacking Up", url: "/img/deco/coin-stack.webp" },
-  { id: "royal-crown", title: "Crown King", url: "/img/cabinet/crown.webp" },
-  { id: "diamond-gem", title: "Diamond", url: "/img/cabinet/gem.webp" },
-  { id: "lucky-dice", title: "Roll Dice", url: "/img/deco/dice.webp" },
-  { id: "all-in-chip", title: "All In", url: "/img/deco/chip.webp" },
-  { id: "raffle-drum", title: "Spin Drum", url: "/img/raffle/drum.webp" },
-  { id: "champ-cup", title: "#1 Trophy", url: "/img/lb/cup-1.webp" },
-];
+export const STICKER_CATEGORIES = [
+  "Trending",
+  "Favorites",
+  "3D Animated",
+  "Memes",
+  "Pepe",
+  "Cats",
+  "Anime",
+] as const;
 
-export const BUILTIN_REACTIONS: readonly BuiltinReaction[] = [
-  { key: "crown", label: "Crown", url: "/img/icons/crown.webp" },
-  { key: "trophy", label: "GG", url: "/img/icons/trophy.webp" },
-  { key: "gem", label: "Gem", url: "/img/cabinet/gem.webp" },
-  { key: "coins", label: "Cash", url: "/img/cabinet/coins.webp" },
-  { key: "spins", label: "Spins", url: "/img/icons/spins.webp" },
-  { key: "star", label: "Hype", url: "/img/icons/star.webp" },
-  { key: "gift", label: "Bonus", url: "/img/icons/gift.webp" },
-  { key: "vip", label: "VIP", url: "/img/icons/vip.webp" },
-  { key: "dice", label: "Lucky", url: "/img/deco/dice.webp" },
-  { key: "monkey", label: "KDeenOff", url: "/img/deco/mascot-close.webp" },
-  { key: "raffle", label: "Raffle", url: "/img/icons/raffle.webp" },
-  { key: "kick", label: "Stream", url: "/img/icons/kick.webp" },
+export type StickerCategoryTab = (typeof STICKER_CATEGORIES)[number];
+
+export const DISCORD_QUICK_REACTIONS: readonly DiscordQuickReaction[] = [
+  { key: "tw:1f525", label: "Fire", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f525.svg" },
+  { key: "tw:1f602", label: "LOL", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f602.svg" },
+  { key: "tw:2764", label: "Heart", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/2764.svg" },
+  { key: "tw:1f480", label: "Skull", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f480.svg" },
+  { key: "tw:1f62d", label: "Cry", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f62d.svg" },
+  { key: "tw:1f440", label: "Eyes", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f440.svg" },
+  { key: "tw:1f44d", label: "Like", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f44d.svg" },
+  { key: "tw:1f44e", label: "Dislike", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f44e.svg" },
+  { key: "tw:1f389", label: "Party", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f389.svg" },
+  { key: "tw:1f4af", label: "100", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f4af.svg" },
+  { key: "tw:1f921", label: "Clown", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f921.svg" },
+  { key: "tw:1f64f", label: "Pray", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f64f.svg" },
+  { key: "tw:1f451", label: "Crown", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f451.svg" },
+  { key: "tw:1f48e", label: "Gem", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f48e.svg" },
+  { key: "tw:1f680", label: "Rocket", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f680.svg" },
+  { key: "tw:1f4b8", label: "Money", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f4b8.svg" },
 ];
 
 const FAV_GIFS_KEY = "kdeenoff-chat-fav-gifs";
+const FAV_STICKERS_KEY = "kdeenoff-chat-fav-stickers";
 
 export function loadFavoriteGifs(): RefChatGifItem[] {
   try {
@@ -67,7 +67,13 @@ export function loadFavoriteGifs(): RefChatGifItem[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
       (g): g is RefChatGifItem =>
-        Boolean(g && typeof g === "object" && typeof g.url === "string" && typeof g.title === "string"),
+        Boolean(
+          g &&
+            typeof g === "object" &&
+            typeof g.url === "string" &&
+            !g.url.startsWith("/img/chat/gifs/") &&
+            typeof g.title === "string",
+        ),
     );
   } catch {
     return [];
@@ -82,6 +88,35 @@ export function toggleFavoriteGif(item: RefChatGifItem): RefChatGifItem[] {
     : [item, ...current].slice(0, 40);
   try {
     localStorage.setItem(FAV_GIFS_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore storage quota errors */
+  }
+  return next;
+}
+
+export function loadFavoriteStickers(): RefChatStickerItem[] {
+  try {
+    const raw = localStorage.getItem(FAV_STICKERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (s): s is RefChatStickerItem =>
+        Boolean(s && typeof s === "object" && typeof s.url === "string" && typeof s.title === "string"),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function toggleFavoriteSticker(item: RefChatStickerItem): RefChatStickerItem[] {
+  const current = loadFavoriteStickers();
+  const exists = current.some((s) => s.url === item.url);
+  const next = exists
+    ? current.filter((s) => s.url !== item.url)
+    : [item, ...current].slice(0, 40);
+  try {
+    localStorage.setItem(FAV_STICKERS_KEY, JSON.stringify(next));
   } catch {
     /* ignore storage quota errors */
   }

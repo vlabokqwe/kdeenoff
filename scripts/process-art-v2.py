@@ -227,6 +227,12 @@ ASSETS = {
     "v2-blog-raffle-tickets": ("deco/blog/raffle-tickets.webp", "bg", 1280, 90),
     "v2-blog-code-kdeenoff": ("deco/blog/code-kdeenoff.webp", "bg", 1280, 90),
     "v2-blog-code-neutral": ("deco/blog/code-neutral.webp", "bg", 1280, 90),
+    "v2-blog-halloween-bg": ("deco/blog/halloween-bg.webp", "bg", 1920, 90),
+    "v2-blog-halloween-1000": ("deco/blog/halloween-1000.webp", "green", 2000, 94),
+    "v2-blog-halloween-event": ("deco/blog/halloween-event.webp", "green", 2000, 94),
+    "v2-blog-partner-500": ("deco/blog/partner-500.webp", "bg", 1920, 92),
+    "v2-blog-partner-500-cards": ("deco/blog/partner-500-cards.webp", "bg", 1920, 92),
+    "v2-blog-partner-500-studio": ("deco/blog/partner-500-studio.webp", "bg", 1920, 92),
     # home cloth icons вЂ” cutouts, then tiled by scripts/build-home-cloth.py
     "v2-cloth-bolt": ("bg/cloth-bolt.webp", "cut", 320, 90),
     "v2-cloth-coin": ("bg/cloth-coin.webp", "cut", 320, 90),
