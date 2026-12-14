@@ -170,11 +170,20 @@ export class NewsService {
   async handlePublicMedia(idSeg: string, method: string): Promise<HttpResult> {
     const id = parseNewsId(idSeg);
     if (!id) return notFound("Media not found");
-    const row = await this.db.first<{ mime: string; data: Uint8Array }>(
+    const row = await this.db.first<{ mime: string; data: unknown }>(
       `SELECT mime, data FROM channel_news_media WHERE id = ?`,
       id,
     );
-    if (!row || !row.data) return notFound("Media not found");
+    const rawData: unknown = row?.data;
+    const bytes =
+      rawData instanceof Uint8Array
+        ? rawData
+        : rawData instanceof ArrayBuffer
+          ? new Uint8Array(rawData)
+          : Array.isArray(rawData)
+            ? new Uint8Array(rawData)
+            : null;
+    if (!row || !bytes || bytes.byteLength === 0) return notFound("Media not found");
     return {
       status: 200,
       headers: [
@@ -182,7 +191,7 @@ export class NewsService {
         ["cache-control", "public, max-age=31536000, immutable"],
         ["x-content-type-options", "nosniff"],
       ],
-      body: method === "HEAD" ? null : (row.data as Uint8Array),
+      body: method === "HEAD" ? null : bytes,
     };
   }
 

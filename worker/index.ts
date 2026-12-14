@@ -22,6 +22,7 @@ import { AppConfig } from "../backend/src/config/app-config";
 import { DevAccountService } from "../backend/src/dev-account/dev-account.service";
 import { FollowersChatService } from "../backend/src/followers-chat/followers-chat.service";
 import { KickService } from "../backend/src/kick/kick.service";
+import { normalizeKickHandle } from "../backend/src/leaderboards/lb-avatar";
 import { LeaderboardsService } from "../backend/src/leaderboards/leaderboards.service";
 import { NewsService } from "../backend/src/news/news.service";
 import { PartnerSyncService } from "../backend/src/partner-sync/partner-sync.service";
@@ -323,11 +324,28 @@ export default {
           if (method !== "GET" && method !== "HEAD") {
             return toWebResponse(methodNotAllowed(req.method), method);
           }
-          let result = await services.leaderboards.handleGetBoard(slug);
+          const viewerHandles = new Set<string>();
+          try {
+            const loaded = await services.session.loadPerson(req);
+            const person = loaded.person;
+            if (person?.partnerUsername) {
+              const h = normalizeKickHandle(person.partnerUsername);
+              if (h) viewerHandles.add(h);
+            } else if (person?.name) {
+              const h = normalizeKickHandle(person.name);
+              if (h) viewerHandles.add(h);
+            }
+          } catch {
+            /* ignore session lookup errors on public read */
+          }
+          let result = await services.leaderboards.handleGetBoard(slug, { viewerHandles });
           if (result.status === 404) {
             const gate = await services.access.requirePermission(req, "leaderboards");
             if (gate.ok) {
-              result = await services.leaderboards.handleGetBoard(slug, { includeHidden: true });
+              result = await services.leaderboards.handleGetBoard(slug, {
+                includeHidden: true,
+                viewerHandles,
+              });
             }
           }
           return toWebResponse(result, method);
@@ -405,6 +423,15 @@ export default {
             return toWebResponse(methodNotAllowed(req.method), method);
           }
           return toWebResponse(await services.news.handlePublicNews(), method);
+        }
+        const newsMediaMatch = /^\/api\/news\/media\/([^/]+)$/.exec(cleanApi);
+        if (newsMediaMatch) {
+          const id = safeDecodeSegment(newsMediaMatch[1]);
+          if (!id) return toWebResponse(notFound(), method);
+          if (method !== "GET" && method !== "HEAD") {
+            return toWebResponse(methodNotAllowed(req.method), method);
+          }
+          return toWebResponse(await services.news.handlePublicMedia(id, method), method);
         }
 
         // /api/chat/followers

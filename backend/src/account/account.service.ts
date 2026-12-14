@@ -18,7 +18,7 @@ import {
   withCookies,
 } from "../common/http/response";
 import { isValidEmail, normalizeEmail } from "../common/validation";
-import { AccessService } from "../access/access.service";
+import { AccessService, type ResolvedAccountRoles } from "../access/access.service";
 import { AppConfig } from "../config/app-config";
 import { DatabaseService } from "../database/database.service";
 import { buildLeaderboardAvatarUrl } from "../leaderboards/lb-avatar";
@@ -89,9 +89,9 @@ export class AccountService {
     if (!isValidEmail(email)) return fail("email", 400);
     if (!this.resendReady()) return fail("config", 503);
 
-    const existing = await this.session.loadPerson(req);
-    let ensured: { person: NonNullable<typeof existing.person>; cookie: string | null };
+    let ensured: { person: { id: string }; cookie: string | null };
     try {
+      const existing = await this.session.loadPerson(req);
       ensured = existing.person
         ? { person: existing.person, cookie: null }
         : await this.session.ensurePerson(req);
@@ -103,35 +103,40 @@ export class AccountService {
     const cookie = ensured.cookie;
 
     const now = Date.now();
-    const latest = await this.db.first<{ created_at: number }>(
-      `SELECT created_at FROM email_codes WHERE email = ? ORDER BY created_at DESC LIMIT 1`,
-      email,
-    );
-    if (latest && now - Number(latest.created_at) < COOLDOWN_MS) {
-      return fail("wait", 429, cookie);
-    }
-
-    const hour = await this.db.first<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM email_codes WHERE email = ? AND created_at > ?`,
-      email,
-      now - HOUR_MS,
-    );
-    if (Number(hour?.n) >= HOUR_CAP) return fail("limit", 429, cookie);
-
     const code = sixDigit();
     const salt = randomB64url(16);
     const hash = codeHash(salt, code);
-    await this.db.run(`DELETE FROM email_codes WHERE created_at < ?`, now - 24 * HOUR_MS);
-    await this.db.run(
-      `INSERT INTO email_codes (person_id, email, code_hash, salt, expires_at, attempts, created_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?)`,
-      person.id,
-      email,
-      hash,
-      salt,
-      now + CODE_MS,
-      now,
-    );
+    try {
+      const latest = await this.db.first<{ created_at: number }>(
+        `SELECT created_at FROM email_codes WHERE email = ? ORDER BY created_at DESC LIMIT 1`,
+        email,
+      );
+      if (latest && now - Number(latest.created_at) < COOLDOWN_MS) {
+        return fail("wait", 429, cookie);
+      }
+
+      const hour = await this.db.first<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM email_codes WHERE email = ? AND created_at > ?`,
+        email,
+        now - HOUR_MS,
+      );
+      if (Number(hour?.n) >= HOUR_CAP) return fail("limit", 429, cookie);
+
+      await this.db.run(`DELETE FROM email_codes WHERE created_at < ?`, now - 24 * HOUR_MS);
+      await this.db.run(
+        `INSERT INTO email_codes (person_id, email, code_hash, salt, expires_at, attempts, created_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?)`,
+        person.id,
+        email,
+        hash,
+        salt,
+        now + CODE_MS,
+        now,
+      );
+    } catch (err) {
+      this.logger.error(`email code store failed: ${(err as Error)?.message || err}`);
+      return fail("store", 500, cookie);
+    }
 
     try {
       const sent = await fetch("https://api.resend.com/emails", {
@@ -180,31 +185,45 @@ export class AccountService {
     const code = String((body && body.code) || "").trim();
     if (!/^\d{6}$/.test(code)) return fail("bad", 400);
 
-    const loaded = await this.session.loadPerson(req);
-    if (!loaded.person || !loaded.sessionId) return fail("expired", 400);
-
-    const row = await this.db.first<{
+    let loaded: Awaited<ReturnType<SessionService["loadPerson"]>>;
+    let row: {
       id: number;
       email: string;
       code_hash: string;
       salt: string;
       expires_at: number;
       attempts: number;
-    }>(
-      `SELECT id, email, code_hash, salt, expires_at, attempts
-       FROM email_codes WHERE person_id = ? ORDER BY created_at DESC LIMIT 1`,
-      loaded.person.id,
-    );
-    if (!row) return fail("expired", 400);
-    if (Number(row.expires_at) < Date.now() || Number(row.attempts) >= MAX_ATTEMPTS) {
-      await this.db.run(`DELETE FROM email_codes WHERE id = ?`, row.id);
-      return fail("expired", 400);
-    }
+    } | null = null;
+    try {
+      loaded = await this.session.loadPerson(req);
+      if (!loaded.person || !loaded.sessionId) return fail("expired", 400);
 
-    const hash = codeHash(String(row.salt), code);
-    if (!timingSafeEqualStr(hash, String(row.code_hash))) {
-      await this.db.run(`UPDATE email_codes SET attempts = attempts + 1 WHERE id = ?`, row.id);
-      return fail("bad", 400);
+      row = await this.db.first<{
+        id: number;
+        email: string;
+        code_hash: string;
+        salt: string;
+        expires_at: number;
+        attempts: number;
+      }>(
+        `SELECT id, email, code_hash, salt, expires_at, attempts
+         FROM email_codes WHERE person_id = ? ORDER BY created_at DESC LIMIT 1`,
+        loaded.person.id,
+      );
+      if (!row) return fail("expired", 400);
+      if (Number(row.expires_at) < Date.now() || Number(row.attempts) >= MAX_ATTEMPTS) {
+        await this.db.run(`DELETE FROM email_codes WHERE id = ?`, row.id);
+        return fail("expired", 400);
+      }
+
+      const hash = codeHash(String(row.salt), code);
+      if (!timingSafeEqualStr(hash, String(row.code_hash))) {
+        await this.db.run(`UPDATE email_codes SET attempts = attempts + 1 WHERE id = ?`, row.id);
+        return fail("bad", 400);
+      }
+    } catch (err) {
+      this.logger.error(`email confirm lookup failed: ${(err as Error)?.message || err}`);
+      return fail("store", 500);
     }
 
     const targetEmail = normalizeEmail(row.email);
@@ -337,10 +356,26 @@ export class AccountService {
       return fail("store", 500);
     }
 
-    const resolved = await this.session.loadPerson(req);
-    const person = resolved.person;
-    const roles = await this.access.resolveAccountRoles(req);
-    const raffleBan = person?.kickUserId ? await this.loadActiveBan(person.kickUserId) : null;
+    let person: Awaited<ReturnType<SessionService["loadPerson"]>>["person"] = null;
+    let roles: ResolvedAccountRoles = {
+      role: "player",
+      roleName: "Player",
+      roleBadge: "",
+      roleColor: "",
+      isAdmin: false,
+      isStreamer: false,
+      canOpenAdmin: false,
+      permissions: [],
+    };
+    let raffleBan: { permanent: boolean; bannedUntil: number | null } | null = null;
+    try {
+      const resolved = await this.session.loadPerson(req);
+      person = resolved.person;
+      roles = await this.access.resolveAccountRoles(req);
+      raffleBan = person?.kickUserId ? await this.loadActiveBan(person.kickUserId) : null;
+    } catch (err) {
+      this.logger.error(`email confirm profile resolution failed: ${(err as Error)?.message || err}`);
+    }
     const linked = Boolean(person && person.kickUserId && person.name);
     const resolvedEmail = person?.email || targetEmail;
     const avatarUrl =
@@ -385,9 +420,9 @@ export class AccountService {
       return fail("partner", 400);
     }
 
-    const existing = await this.session.loadPerson(req);
-    let ensured: { person: NonNullable<typeof existing.person>; cookie: string | null };
+    let ensured: { person: NonNullable<Awaited<ReturnType<SessionService["loadPerson"]>>["person"]>; cookie: string | null };
     try {
+      const existing = await this.session.loadPerson(req);
       ensured = existing.person
         ? { person: existing.person, cookie: null }
         : await this.session.ensurePerson(req);
