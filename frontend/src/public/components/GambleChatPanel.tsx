@@ -80,26 +80,17 @@ function formatUsdCents(cents: number): string {
     : `$${dollars.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export function GambleChatIcon({ size = 14 }: { size?: number }) {
+export function GambleChatIcon({ size = 16 }: { size?: number }) {
   return (
-    <svg
+    <img
+      className="gchat-mark"
+      src="/img/icons/gamble-chat.webp"
+      alt=""
       width={size}
       height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2.1}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x={3} y={3} width={18} height={18} rx={3.5} />
-      <circle cx={8.5} cy={8.5} r={1.25} fill="currentColor" stroke="none" />
-      <circle cx={15.5} cy={8.5} r={1.25} fill="currentColor" stroke="none" />
-      <circle cx={12} cy={12} r={1.25} fill="currentColor" stroke="none" />
-      <circle cx={8.5} cy={15.5} r={1.25} fill="currentColor" stroke="none" />
-      <circle cx={15.5} cy={15.5} r={1.25} fill="currentColor" stroke="none" />
-    </svg>
+      style={{ width: size, height: size }}
+      decoding="async"
+    />
   );
 }
 
@@ -425,7 +416,7 @@ export function GambleChatPanel({
     >
       <div className="gchat-subbar">
         <span className="gchat-subbar__left">
-          <GambleChatIcon size={14} />
+          <GambleChatIcon size={16} />
           <span className="gchat-subbar__chan">Gamble Chat</span>
           <span className="gchat-subbar__sep" aria-hidden="true">·</span>
           <span>{settings.locked ? "Read-only" : `Code ${promoCode}`}</span>

@@ -87,6 +87,7 @@ ASSETS = {
     "v2-ic-trophy": ("icons/trophy.webp", "cut", 192, 88),
     "v2-ic-gift": ("icons/gift.webp", "cut", 192, 88),
     "v2-ic-chat": ("icons/chat.webp", "cut", 192, 88),
+    "v2-ic-gamble-chat": ("icons/gamble-chat.webp", "cut", 192, 92),
     "v2-ic-copy": ("icons/copy.webp", "cut", 128, 88),
     "v2-ic-timer": ("icons/timer.webp", "cut", 160, 88),
     "v2-ic-star": ("icons/star.webp", "cut", 128, 88),

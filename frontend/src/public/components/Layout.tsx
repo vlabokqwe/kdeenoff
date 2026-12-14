@@ -391,19 +391,19 @@ function KickChat({ channel }: { channel: string }) {
   const [initialLoading, setInitialLoading] = useState<boolean>(Boolean(channel));
   const [statusText, setStatusText] = useState<string>("");
 
-      const switchMode = useCallback(
-        (next: "kick" | "gamble") => {
-          setChatMode(next);
-          if (next === "gamble") setGambleUnread(false);
-        },
-        [setChatMode],
-      );
+  const switchMode = useCallback(
+    (next: "kick" | "gamble") => {
+      setChatMode(next);
+      if (next === "gamble") setGambleUnread(false);
+    },
+    [setChatMode],
+  );
 
-      useEffect(() => {
-        if (chatMode === "gamble") {
-          setGambleUnread(false);
-        }
-    }, [chatMode]);
+  useEffect(() => {
+    if (chatMode === "gamble") {
+      setGambleUnread(false);
+    }
+  }, [chatMode]);
 
   const seenRef = useRef<Set<string | number>>(new Set());
   const msgBatchIdxRef = useRef<Map<string | number, number>>(new Map());
@@ -621,7 +621,7 @@ function KickChat({ channel }: { channel: string }) {
               tabIndex={chatOpen ? 0 : -1}
               onClick={() => switchMode("gamble")}
             >
-              <GambleChatIcon size={13} />
+              <GambleChatIcon size={16} />
               <span>Gamble Chat</span>
               {gambleUnread && chatMode !== "gamble" && (
                 <span className="kick-chat__dot" aria-label="New messages" />
@@ -717,12 +717,17 @@ function KickChat({ channel }: { channel: string }) {
         className={`kick-chat__show${chatEntered ? " is-chat-in" : ""}`}
         data-kick-chat-toggle
         aria-expanded={chatOpen}
-        aria-controls="kick-chat-log"
+        aria-controls={chatMode === "kick" ? "kick-chat-log" : "gamble-chat-panel"}
         aria-label="Show chat"
         tabIndex={chatOpen ? -1 : 0}
         onClick={() => setChat(!chatOpen)}
       >
-        <img src="/img/brand/kick-logo-k.svg" alt="" width={24} height={24} />
+        <img
+          src={chatMode === "gamble" ? "/img/icons/gamble-chat.webp" : "/img/brand/kick-logo-k.svg"}
+          alt=""
+          width={24}
+          height={24}
+        />
       </button>
     </>
   );
