@@ -3,7 +3,8 @@
  *   GET  /api/chat/ref                 -> latest messages + eligibility + settings + mentionables + customStickers
  *   POST /api/chat/ref                 -> send message (text, reply, image/GIF/sticker, @mentions)
  *   GET  /api/chat/ref/gifs            -> live internet GIFs (7TV + optional KLIPY/GIPHY) + custom GIFs
- *   GET  /api/chat/ref/stickers        -> live internet animated stickers (Google Noto 3D + 7TV + optional KLIPY/GIPHY) + custom stickers
+ *   GET  /api/chat/ref/stickers        -> open-source sticker packs (Blobcat + Fluent 3D) + custom stickers
+ *   GET  /api/chat/ref/pack/:pack/:file -> serve open-source sticker pack assets
  *   POST /api/chat/ref/media           -> upload image or animated GIF
  *   GET  /api/chat/ref/media/:mediaId  -> serve uploaded media bytes
  *   POST /api/chat/ref/:id/reactions   -> toggle Discord/internet message reaction
@@ -42,9 +43,9 @@ import {
   getDiscordQuickReaction,
   GIF_CATEGORY_QUERIES,
   matchesChatImageMagic,
-  NOTO_ANIMATED_STICKERS,
   translateMediaQuery,
 } from "./ref-chat-catalog";
+import { queryOpenStickers, readOpenStickerPackAsset } from "./ref-chat-open-stickers";
 
 export type EligibilityReason =
   | "eligible"
@@ -122,7 +123,8 @@ export interface StickerSearchItem {
   tags: string;
   url: string;
   previewUrl: string;
-  source: "custom" | "noto" | "7tv" | "klipy" | "giphy";
+  pack?: string;
+  source: "custom" | "pack";
 }
 
 const CHAT_SETTING_KEYS = [
@@ -1326,28 +1328,41 @@ export class RefChatService {
     });
   }
 
+  handleGetStickerPackAsset(pack: string, file: string, method: string): HttpResult {
+    const asset = readOpenStickerPackAsset(pack, file);
+    if (!asset) return notFound("Sticker not found");
+    return {
+      status: 200,
+      headers: [
+        ["content-type", asset.mime],
+        ["cache-control", "public, max-age=31536000, immutable"],
+        ["x-content-type-options", "nosniff"],
+      ],
+      body: method === "HEAD" ? null : asset.bytes,
+    };
+  }
+
   async handleGetStickers(req: Request): Promise<HttpResult> {
     const params = searchParams(req);
     const q = asTrimmed(params.get("q") || "").slice(0, 80);
-    const category = asTrimmed(params.get("category") || "").slice(0, 32) || "Trending";
+    const category = asTrimmed(params.get("category") || "").slice(0, 32) || "All";
     const pageRaw = Number(params.get("page") || 1);
-    const page = Number.isFinite(pageRaw) ? Math.max(1, Math.min(20, Math.trunc(pageRaw))) : 1;
+    const page = Number.isFinite(pageRaw) ? Math.max(1, Math.min(40, Math.trunc(pageRaw))) : 1;
 
     const qLower = q.toLowerCase();
     const translatedQ = translateMediaQuery(q);
     const translatedLower = translatedQ.toLowerCase();
+    const catLower = category.toLowerCase();
 
-    const [customRows, settings] = await Promise.all([
+    const customRows =
       page === 1
-        ? this.db.all<Row>(
+        ? await this.db.all<Row>(
             `SELECT * FROM ref_chat_catalog
              WHERE kind = 'sticker'
              ORDER BY sort_order ASC, id DESC
              LIMIT 40`,
           )
-        : Promise.resolve([] as Row[]),
-      this.loadChatSettings(),
-    ]);
+        : [];
 
     const customItems: StickerSearchItem[] = customRows
       .map((r) => {
@@ -1358,121 +1373,40 @@ export class RefChatService {
           tags: mapped.tags,
           url: mapped.url,
           previewUrl: mapped.preview_url,
+          pack: mapped.category || "Custom",
           source: "custom" as const,
         };
       })
       .filter((item) => {
+        if (
+          catLower &&
+          catLower !== "all" &&
+          catLower !== "trending" &&
+          catLower !== "memes" &&
+          item.pack?.toLowerCase() !== catLower
+        ) {
+          return false;
+        }
         if (!qLower) return true;
         const hay = `${item.title} ${item.tags}`.toLowerCase();
         return hay.includes(qLower) || (translatedLower !== qLower && hay.includes(translatedLower));
       });
 
-    const matchingNoto: StickerSearchItem[] = NOTO_ANIMATED_STICKERS.filter((s) => {
-      if (!qLower) return true;
-      const hay = `${s.title} ${s.tags}`.toLowerCase();
-      return hay.includes(qLower) || (translatedLower !== qLower && hay.includes(translatedLower));
+    const packResult = queryOpenStickers({
+      category,
+      q,
+      translatedQ,
+      page,
+      pageSize: 40,
     });
 
-    if (category === "3D Animated" && !q) {
-      const items = page === 1 ? [...customItems, ...matchingNoto] : [];
-      return jsonResponse({
-        items,
-        source: "noto",
-        hasMore: false,
-      });
-    }
-
-    const external = this.resolveExternalGifProvider(settings);
-    const catLower = category.toLowerCase();
-    let remoteQuery = translatedQ;
-    let ignoreTags = translatedLower === "cat";
-    if (!q) {
-      if (catLower === "pepe") remoteQuery = "peepo";
-      else if (catLower === "cats") {
-        remoteQuery = "cat";
-        ignoreTags = true;
-      } else if (catLower === "anime") remoteQuery = "anime";
-      else remoteQuery = "";
-    }
-
-    const providerKey = external ? external.provider : "7tv";
-    const cacheKey = `${providerKey}:${catLower}:${remoteQuery.toLowerCase() || "__top__"}:p${page}`;
-
-    let remoteStickers: StickerSearchItem[] = [];
-    let source: "noto" | "7tv" | "klipy" | "giphy" | "custom" = "7tv";
-    const cached = this.stickerSearchCache.get(cacheKey);
-    if (cached && Date.now() - cached.at < MEDIA_CACHE_TTL_MS) {
-      remoteStickers = cached.items;
-      source = external ? external.provider : "7tv";
-    } else {
-      if (external && (catLower === "trending" || q)) {
-        try {
-          const extList =
-            external.provider === "klipy"
-              ? await this.fetchKlipyGifs(external.key, remoteQuery, page, "sticker")
-              : await this.fetchGiphyGifs(external.key, remoteQuery, page, "stickers");
-          remoteStickers = extList.map((x) => ({
-            id: x.id,
-            title: x.title,
-            tags: x.tags,
-            url: x.url,
-            previewUrl: x.previewUrl,
-            source: external.provider,
-          }));
-          if (remoteStickers.length > 0) source = external.provider;
-        } catch {
-          remoteStickers = [];
-        }
-      }
-
-      if (remoteStickers.length === 0) {
-        const fetched = await this.fetch7tvMedia({
-          q: remoteQuery,
-          page,
-          mode: "sticker",
-          category: !remoteQuery && catLower === "trending" && page === 1 ? "TRENDING_WEEK" : "TOP",
-          ignoreTags,
-        });
-        remoteStickers = fetched.slice(0, 30).map((it) => ({
-          id: `7tv-${it.id}`,
-          title: it.title,
-          tags: it.tags,
-          url: it.url,
-          previewUrl: it.previewUrl,
-          source: "7tv",
-        }));
-        source = "7tv";
-      }
-
-      if (remoteStickers.length > 0) {
-        this.setBoundedCache(this.stickerSearchCache, cacheKey, remoteStickers);
-      }
-    }
-
-    let combined: StickerSearchItem[] = [];
-    if (page === 1) {
-      combined.push(...customItems);
-      if (q) {
-        combined.push(...matchingNoto.slice(0, 9), ...remoteStickers);
-      } else if (catLower === "trending") {
-        // Interleave Google Noto 3D stickers and live 7TV/external stickers for a rich Discord-like shelf
-        const notoSlice = matchingNoto.slice(0, 12);
-        const maxLen = Math.max(notoSlice.length, remoteStickers.length);
-        for (let i = 0; i < maxLen; i++) {
-          if (i < notoSlice.length) combined.push(notoSlice[i]);
-          if (i < remoteStickers.length) combined.push(remoteStickers[i]);
-        }
-      } else {
-        combined.push(...remoteStickers);
-      }
-    } else {
-      combined = remoteStickers;
-    }
+    const items: StickerSearchItem[] =
+      page === 1 ? [...customItems, ...packResult.items] : packResult.items;
 
     return jsonResponse({
-      items: combined,
-      source,
-      hasMore: remoteStickers.length >= 16,
+      items,
+      source: items.length === customItems.length && customItems.length > 0 ? "custom" : "pack",
+      hasMore: packResult.hasMore,
     });
   }
 

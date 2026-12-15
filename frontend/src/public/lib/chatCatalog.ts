@@ -26,13 +26,13 @@ export const GIF_CATEGORIES = [
 export type GifCategoryTab = (typeof GIF_CATEGORIES)[number];
 
 export const STICKER_CATEGORIES = [
-  "Trending",
+  "All",
   "Favorites",
-  "3D Animated",
-  "Memes",
-  "Pepe",
-  "Cats",
-  "Anime",
+  "Blobcat",
+  "Reactions",
+  "Mascots",
+  "Gaming",
+  "Food & Fun",
 ] as const;
 
 export type StickerCategoryTab = (typeof STICKER_CATEGORIES)[number];
@@ -57,7 +57,7 @@ export const DISCORD_QUICK_REACTIONS: readonly DiscordQuickReaction[] = [
 ];
 
 const FAV_GIFS_KEY = "kdeenoff-chat-fav-gifs";
-const FAV_STICKERS_KEY = "kdeenoff-chat-fav-stickers";
+const FAV_STICKERS_KEY = "kdeenoff-chat-fav-stickers-v2";
 
 export function loadFavoriteGifs(): RefChatGifItem[] {
   try {
@@ -102,7 +102,14 @@ export function loadFavoriteStickers(): RefChatStickerItem[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(
       (s): s is RefChatStickerItem =>
-        Boolean(s && typeof s === "object" && typeof s.url === "string" && typeof s.title === "string"),
+        Boolean(
+          s &&
+            typeof s === "object" &&
+            typeof s.url === "string" &&
+            typeof s.title === "string" &&
+            !s.url.includes("fonts.gstatic.com/s/e/notoemoji") &&
+            !s.url.includes("7tv.app"),
+        ),
     );
   } catch {
     return [];

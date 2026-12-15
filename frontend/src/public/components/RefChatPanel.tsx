@@ -31,15 +31,15 @@ import { useUi } from "../state/ui";
 import {
   ChatMediaLightbox,
   CloseIcon,
-  GifBadgeIcon,
-  GifPickerPopover,
+  ExpressionPickerPopover,
   ImagePlusIcon,
   MentionAutocompletePopover,
+  PlusCircleIcon,
   ReactionPickerPopover,
   ReactPlusIcon,
   ReplyIcon,
-  StickerIcon,
-  StickerPickerPopover,
+  SmileIcon,
+  type ExpressionTab,
 } from "./RefChatPickers";
 
 const TIME_FMT = new Intl.DateTimeFormat("en-US", {
@@ -156,15 +156,6 @@ function PinMiniIcon() {
   );
 }
 
-function SendArrowIcon() {
-  return (
-    <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <line x1={22} y1={2} x2={11} y2={13} />
-      <polygon points="22 2 15 22 11 13 2 9 22 2" />
-    </svg>
-  );
-}
-
 function EditMiniIcon() {
   return (
     <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -243,7 +234,8 @@ export function RefChatPanel({
   const [replyTarget, setReplyTarget] = useState<RefChatMessage | null>(null);
   const [mentionReply, setMentionReply] = useState(true);
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachment | null>(null);
-  const [activePopover, setActivePopover] = useState<null | "gif" | "sticker">(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTab, setPickerTab] = useState<ExpressionTab>("gifs");
   const [reactPopoverMsgId, setReactPopoverMsgId] = useState<number | null>(null);
   const [lightboxMedia, setLightboxMedia] = useState<{ src: string; alt: string } | null>(null);
   const [jumpHighlightId, setJumpHighlightId] = useState<number | null>(null);
@@ -391,18 +383,18 @@ export function RefChatPanel({
   }, [chatOpen, active, loadChat]);
 
   useEffect(() => {
-    if (!activePopover && reactPopoverMsgId === null) return;
+    if (!pickerOpen && reactPopoverMsgId === null) return;
     const onDocDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
       if (panelRef.current && !panelRef.current.contains(target)) {
-        setActivePopover(null);
+        setPickerOpen(false);
         setReactPopoverMsgId(null);
       }
     };
     document.addEventListener("mousedown", onDocDown);
     return () => document.removeEventListener("mousedown", onDocDown);
-  }, [activePopover, reactPopoverMsgId]);
+  }, [pickerOpen, reactPopoverMsgId]);
 
   useEffect(() => {
     return () => {
@@ -462,6 +454,28 @@ export function RefChatPanel({
     [activeMentionQuery, draft],
   );
 
+  const insertEmojiAtCursor = useCallback(
+    (emoji: string) => {
+      const input = inputRef.current;
+      const start = input?.selectionStart ?? cursorPos ?? draft.length;
+      const end = input?.selectionEnd ?? cursorPos ?? draft.length;
+      const before = draft.slice(0, start);
+      const after = draft.slice(end);
+      const nextText = `${before}${emoji}${after}`.slice(0, 320);
+      const nextPos = Math.min(nextText.length, before.length + emoji.length);
+      setDraft(nextText);
+      setCursorPos(nextPos);
+      setSendError("");
+      window.requestAnimationFrame(() => {
+        if (inputRef.current) {
+          inputRef.current.focus();
+          inputRef.current.setSelectionRange(nextPos, nextPos);
+        }
+      });
+    },
+    [cursorPos, draft],
+  );
+
   const sendMessagePayload = useCallback(
     async (payload: {
       content: string;
@@ -497,7 +511,7 @@ export function RefChatPanel({
         }
         setReplyTarget(null);
         setMentionReply(true);
-        setActivePopover(null);
+        setPickerOpen(false);
         pinnedScrollRef.current = true;
         if (res.message) {
           const msg = res.message;
@@ -528,6 +542,7 @@ export function RefChatPanel({
     event.preventDefault();
     const text = draft.trim();
     if ((!text && !pendingAttachment) || sending || uploadingMedia) return;
+    setPickerOpen(false);
     await sendMessagePayload({
       content: text,
       media_url: pendingAttachment?.url,
@@ -553,7 +568,7 @@ export function RefChatPanel({
           kind: encoded.isGif ? "gif" : "image",
           alt: encoded.name.slice(0, 60),
         });
-        setActivePopover(null);
+        setPickerOpen(false);
         focusComposer();
       } catch (err) {
         const code = errorCode(err);
@@ -655,9 +670,9 @@ export function RefChatPanel({
     }
 
     if (e.key === "Escape") {
-      if (activePopover) {
+      if (pickerOpen) {
         e.preventDefault();
-        setActivePopover(null);
+        setPickerOpen(false);
         return;
       }
       if (reactPopoverMsgId !== null) {
@@ -1101,7 +1116,7 @@ export function RefChatPanel({
                           onClick={() => {
                             setReplyTarget(msg);
                             setMentionReply(true);
-                            setActivePopover(null);
+                            setPickerOpen(false);
                             setReactPopoverMsgId(null);
                             focusComposer();
                           }}
@@ -1248,8 +1263,10 @@ export function RefChatPanel({
               />
             )}
 
-            {activePopover === "gif" && (
-              <GifPickerPopover
+            {pickerOpen && (
+              <ExpressionPickerPopover
+                initialTab={pickerTab}
+                onTabChange={setPickerTab}
                 onPickGif={(gif: RefChatGifItem) => {
                   void sendMessagePayload({
                     content: draft.trim(),
@@ -1259,7 +1276,7 @@ export function RefChatPanel({
                     clearComposer: true,
                   });
                 }}
-                onSendUrl={(url: string) => {
+                onSendGifUrl={(url: string) => {
                   void sendMessagePayload({
                     content: draft.trim(),
                     media_url: url,
@@ -1268,12 +1285,6 @@ export function RefChatPanel({
                     clearComposer: true,
                   });
                 }}
-                onClose={() => setActivePopover(null)}
-              />
-            )}
-
-            {activePopover === "sticker" && (
-              <StickerPickerPopover
                 onPickSticker={(sticker) => {
                   void sendMessagePayload({
                     content: "",
@@ -1283,7 +1294,8 @@ export function RefChatPanel({
                     clearComposer: false,
                   });
                 }}
-                onClose={() => setActivePopover(null)}
+                onPickEmoji={insertEmojiAtCursor}
+                onClose={() => setPickerOpen(false)}
               />
             )}
 
@@ -1296,145 +1308,132 @@ export function RefChatPanel({
                 onChange={onFileInputChange}
               />
 
-              {replyTarget && (
-                <div className="rchat-composer-banner">
-                  <div className="rchat-composer-banner__copy">
-                    <ReplyIcon size={12} />
-                    <span>
-                      Replying to <strong>@{replyTarget.author_name}</strong>
-                    </span>
-                  </div>
-                  <div className="rchat-composer-banner__acts">
-                    <button
-                      type="button"
-                      className={`rchat-mention-toggle${mentionReply ? " is-on" : ""}`}
-                      tabIndex={chatOpen && active ? 0 : -1}
-                      onClick={() => setMentionReply((v) => !v)}
-                    >
-                      @ {mentionReply ? "ON" : "OFF"}
-                    </button>
-                    <button
-                      type="button"
-                      className="rchat-composer-banner__close"
-                      aria-label="Cancel reply"
-                      tabIndex={chatOpen && active ? 0 : -1}
-                      onClick={() => setReplyTarget(null)}
-                    >
-                      <CloseIcon size={12} />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {pendingAttachment && (
-                <div className="rchat-attach-strip">
-                  <img
-                    className="rchat-attach-strip__thumb"
-                    src={pendingAttachment.url}
-                    alt={pendingAttachment.alt}
-                  />
-                  <div className="rchat-attach-strip__meta">
-                    <span className="rchat-attach-strip__badge">
-                      {pendingAttachment.kind === "gif" ? "GIF" : "IMAGE"}
-                    </span>
-                    <span className="rchat-attach-strip__name">
-                      {pendingAttachment.alt || "Attachment ready"}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="rchat-composer-banner__close"
-                    aria-label="Remove attachment"
-                    tabIndex={chatOpen && active ? 0 : -1}
-                    onClick={() => setPendingAttachment(null)}
-                  >
-                    <CloseIcon size={12} />
-                  </button>
-                </div>
-              )}
-
               {sendError && (
                 <p className="rchat-form__err" role="alert">
                   {sendError}
                 </p>
               )}
 
-              <div className="rchat-form__row">
-                <button
-                  type="button"
-                  className="rchat-tool-btn"
-                  disabled={sending || uploadingMedia}
-                  aria-label="Attach image or GIF"
-                  title={uploadingMedia ? "Uploading…" : "Upload image or GIF"}
-                  tabIndex={chatOpen && active ? 0 : -1}
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <ImagePlusIcon />
-                </button>
-                <input
-                  ref={inputRef}
-                  type="text"
-                  className="rchat-input"
-                  placeholder={
-                    uploadingMedia
-                      ? "Uploading media…"
-                      : pendingAttachment
-                        ? "Add a caption (optional)…"
-                        : "Message Ref Chat… (@ to tag)"
-                  }
-                  maxLength={320}
-                  value={draft}
-                  disabled={sending}
-                  tabIndex={chatOpen && active ? 0 : -1}
-                  onChange={(e) => {
-                    setDraft(e.target.value);
-                    setCursorPos(e.target.selectionStart ?? e.target.value.length);
-                    if (sendError) setSendError("");
-                  }}
-                  onClick={(e) => {
-                    setCursorPos(e.currentTarget.selectionStart ?? draft.length);
-                  }}
-                  onKeyUp={(e) => {
-                    setCursorPos(e.currentTarget.selectionStart ?? draft.length);
-                  }}
-                  onKeyDown={handleComposerKeyDown}
-                  onPaste={onInputPaste}
-                />
-                <button
-                  type="button"
-                  className={`rchat-tool-btn${activePopover === "gif" ? " is-active" : ""}`}
-                  aria-label="GIF menu"
-                  aria-expanded={activePopover === "gif"}
-                  title="GIFs"
-                  tabIndex={chatOpen && active ? 0 : -1}
-                  onClick={() =>
-                    setActivePopover((prev) => (prev === "gif" ? null : "gif"))
-                  }
-                >
-                  <GifBadgeIcon />
-                </button>
-                <button
-                  type="button"
-                  className={`rchat-tool-btn${activePopover === "sticker" ? " is-active" : ""}`}
-                  aria-label="Sticker menu"
-                  aria-expanded={activePopover === "sticker"}
-                  title="Stickers"
-                  tabIndex={chatOpen && active ? 0 : -1}
-                  onClick={() =>
-                    setActivePopover((prev) => (prev === "sticker" ? null : "sticker"))
-                  }
-                >
-                  <StickerIcon />
-                </button>
-                <button
-                  type="submit"
-                  className="rchat-send"
-                  disabled={sending || uploadingMedia || (!draft.trim() && !pendingAttachment)}
-                  aria-label="Send message"
-                  tabIndex={chatOpen && active ? 0 : -1}
-                >
-                  <SendArrowIcon />
-                </button>
+              <div className="rchat-composer-box">
+                {replyTarget && (
+                  <div className="rchat-composer-banner">
+                    <div className="rchat-composer-banner__copy">
+                      <ReplyIcon size={12} />
+                      <span>
+                        Replying to <strong>@{replyTarget.author_name}</strong>
+                      </span>
+                    </div>
+                    <div className="rchat-composer-banner__acts">
+                      <button
+                        type="button"
+                        className={`rchat-mention-toggle${mentionReply ? " is-on" : ""}`}
+                        tabIndex={chatOpen && active ? 0 : -1}
+                        onClick={() => setMentionReply((v) => !v)}
+                      >
+                        @ {mentionReply ? "ON" : "OFF"}
+                      </button>
+                      <button
+                        type="button"
+                        className="rchat-composer-banner__close"
+                        aria-label="Cancel reply"
+                        tabIndex={chatOpen && active ? 0 : -1}
+                        onClick={() => setReplyTarget(null)}
+                      >
+                        <CloseIcon size={12} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {pendingAttachment && (
+                  <div className="rchat-attach-strip">
+                    <img
+                      className="rchat-attach-strip__thumb"
+                      src={pendingAttachment.url}
+                      alt={pendingAttachment.alt}
+                    />
+                    <div className="rchat-attach-strip__meta">
+                      <span className="rchat-attach-strip__badge">
+                        {pendingAttachment.kind === "gif" ? "GIF" : "IMAGE"}
+                      </span>
+                      <span className="rchat-attach-strip__name">
+                        {pendingAttachment.alt || "Attachment ready"}
+                      </span>
+                    </div>
+                    <button
+                      type="submit"
+                      className="rchat-attach-strip__send"
+                      disabled={sending || uploadingMedia}
+                      tabIndex={chatOpen && active ? 0 : -1}
+                    >
+                      Send
+                    </button>
+                    <button
+                      type="button"
+                      className="rchat-composer-banner__close"
+                      aria-label="Remove attachment"
+                      tabIndex={chatOpen && active ? 0 : -1}
+                      onClick={() => setPendingAttachment(null)}
+                    >
+                      <CloseIcon size={12} />
+                    </button>
+                  </div>
+                )}
+
+                <div className="rchat-composer-bar">
+                  <button
+                    type="button"
+                    className="rchat-bar-btn"
+                    disabled={sending || uploadingMedia}
+                    aria-label="Upload image"
+                    title={uploadingMedia ? "Uploading…" : "Upload image"}
+                    tabIndex={chatOpen && active ? 0 : -1}
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <PlusCircleIcon />
+                  </button>
+                  <input
+                    ref={inputRef}
+                    type="text"
+                    enterKeyHint="send"
+                    className="rchat-bar-input"
+                    placeholder={
+                      uploadingMedia
+                        ? "Uploading image…"
+                        : pendingAttachment
+                          ? "Add a caption or press Enter to send…"
+                          : "Message Ref Chat…"
+                    }
+                    maxLength={320}
+                    value={draft}
+                    disabled={sending}
+                    tabIndex={chatOpen && active ? 0 : -1}
+                    onChange={(e) => {
+                      setDraft(e.target.value);
+                      setCursorPos(e.target.selectionStart ?? e.target.value.length);
+                      if (sendError) setSendError("");
+                    }}
+                    onClick={(e) => {
+                      setCursorPos(e.currentTarget.selectionStart ?? draft.length);
+                    }}
+                    onKeyUp={(e) => {
+                      setCursorPos(e.currentTarget.selectionStart ?? draft.length);
+                    }}
+                    onKeyDown={handleComposerKeyDown}
+                    onPaste={onInputPaste}
+                  />
+                  <button
+                    type="button"
+                    className={`rchat-bar-btn${pickerOpen ? " is-active" : ""}`}
+                    aria-label="Emoji, GIFs, and stickers"
+                    aria-expanded={pickerOpen}
+                    title="Emoji, GIFs & Stickers"
+                    tabIndex={chatOpen && active ? 0 : -1}
+                    onClick={() => setPickerOpen((v) => !v)}
+                  >
+                    <SmileIcon />
+                  </button>
+                </div>
               </div>
             </form>
           </div>

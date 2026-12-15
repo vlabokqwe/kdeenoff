@@ -324,7 +324,8 @@ export interface RefChatStickerItem {
   tags: string;
   url: string;
   previewUrl: string;
-  source: "custom" | "noto" | "7tv" | "klipy" | "giphy";
+  pack?: string;
+  source: "custom" | "pack";
 }
 
 export interface RefChatMessage {

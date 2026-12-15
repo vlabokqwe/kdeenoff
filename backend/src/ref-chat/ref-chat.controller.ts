@@ -72,6 +72,21 @@ export class RefChatController {
     send(res, await this.chat.handleGetMedia(mediaId, m));
   }
 
+  @All("pack/:pack/:file")
+  async getStickerPackAsset(
+    @Param("pack") pack: string,
+    @Param("file") file: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ): Promise<void> {
+    const m = req.method.toUpperCase();
+    if (m !== "GET" && m !== "HEAD") {
+      send(res, methodNotAllowed(req.method));
+      return;
+    }
+    send(res, this.chat.handleGetStickerPackAsset(pack, file, m));
+  }
+
   @All(":id/reactions")
   async toggleReaction(
     @Param("id") id: string,

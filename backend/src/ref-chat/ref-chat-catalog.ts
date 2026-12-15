@@ -6,15 +6,6 @@ export interface DiscordQuickReaction {
   url: string;
 }
 
-export interface NotoStickerItem {
-  id: string;
-  title: string;
-  tags: string;
-  url: string;
-  previewUrl: string;
-  source: "noto";
-}
-
 export const DISCORD_QUICK_REACTIONS: readonly DiscordQuickReaction[] = [
   { key: "tw:1f525", label: "Fire", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f525.svg" },
   { key: "tw:1f602", label: "LOL", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f602.svg" },
@@ -33,55 +24,6 @@ export const DISCORD_QUICK_REACTIONS: readonly DiscordQuickReaction[] = [
   { key: "tw:1f680", label: "Rocket", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f680.svg" },
   { key: "tw:1f4b8", label: "Money", url: "https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/svg/1f4b8.svg" },
 ];
-
-const NOTO_BASE = "https://fonts.gstatic.com/s/e/notoemoji/latest";
-
-const RAW_NOTO_STICKERS: readonly [string, string, string][] = [
-  ["1f525", "Fire", "fire lit hype flame огонь хайп горит"],
-  ["1f602", "Laughing Tears", "lol laugh funny haha смех ржу лол хаха"],
-  ["1f923", "ROFL", "rofl laugh dying lol ржу смешно"],
-  ["1f480", "Skull", "skull dead rip bro череп мертв рип"],
-  ["1f92f", "Mind Blown", "mind blown shock omg шок офигеть взрыв"],
-  ["1f973", "Party Time", "party celebrate hype праздник вечеринка ура"],
-  ["1f911", "Money Jackpot", "money rich cash win деньги кэш бабки"],
-  ["1f4b8", "Flying Cash", "cash money win pay бабки деньги кэш"],
-  ["1f62d", "Crying Loudly", "cry sad sob rip плач грустно рыдаю"],
-  ["1f440", "Watching Eyes", "eyes look sus watch глаза смотрю"],
-  ["1fae1", "Salute Respect", "salute gg respect салют уважение"],
-  ["1f921", "Clown", "clown troll meme клоун кринж"],
-  ["1f451", "Royal Crown", "crown king boss win корона король победа"],
-  ["1f48e", "Diamond Gem", "gem diamond flex алмаз гем"],
-  ["1f680", "To The Moon", "rocket moon hype go ракета туземун го"],
-  ["2764_fe0f_200d_1f525", "Heart on Fire", "love fire heart сердце любовь огонь"],
-  ["1f4af", "100 Percent", "100 real facts сотка база"],
-  ["1f44f", "Applause", "clap bravo gg хлоп аплодисменты браво"],
-  ["1f3c6", "Champion Trophy", "trophy win champ gg кубок победа чемпион"],
-  ["1f60e", "Cool Shades", "cool swag chill крутой очки чилл"],
-  ["1f92c", "Tilt Rage", "rage angry mad tilt злой рейдж горит бомбит"],
-  ["1f976", "Ice Cold", "cold freeze ice мороз холод"],
-  ["1fae0", "Melting", "melt cringe awkward плавлюсь кринж"],
-  ["1f47b", "Ghost", "ghost lurk boo призрак"],
-  ["1f389", "Confetti", "confetti win party ура салют победа"],
-  ["1f64f", "Please / Thanks", "pray please thanks спасибо пожалуйста"],
-  ["1f91d", "Deal Handshake", "deal handshake gg рукопожатие сделка"],
-  ["26a1", "Lightning", "zap fast hype молния энергия"],
-  ["1f3af", "Bullseye", "target bullseye hit цель точно"],
-  ["1f631", "Shocked Scream", "shock scream omg шок крик страшно"],
-];
-
-export const NOTO_ANIMATED_STICKERS: readonly NotoStickerItem[] = RAW_NOTO_STICKERS.map(
-  ([code, title, tags]) => {
-    const url = `${NOTO_BASE}/${code}/512.webp`;
-    return {
-      id: `noto-${code}`,
-      title,
-      tags,
-      url,
-      previewUrl: url,
-      source: "noto",
-    };
-  },
-);
 
 export const GIF_CATEGORY_QUERIES: Readonly<Record<string, string>> = {
   LOL: "laugh",
@@ -178,6 +120,7 @@ export function translateMediaQuery(raw: string): string {
 const DISCORD_REACTION_MAP = new Map(DISCORD_QUICK_REACTIONS.map((r) => [r.key, r]));
 
 const SAFE_LOCAL_MEDIA_RE = /^\/api\/chat\/ref\/media\/[1-9]\d*$/;
+const SAFE_PACK_MEDIA_RE = /^\/api\/chat\/ref\/pack\/(?:blobcat|fluent-3d)\/[A-Za-z0-9_.-]+\.(?:png|webp)$/;
 const SAFE_BLOG_MEDIA_RE = /^\/api\/blog\/media\/[1-9]\d*$/;
 const SAFE_STATIC_IMG_RE = /^\/img\/[A-Za-z0-9_./-]+\.(?:webp|png|jpg|jpeg|gif)$/i;
 const SAFE_HTTPS_EXT_RE = /\.(?:gif|webp|png|jpg|jpeg)$/i;
@@ -229,7 +172,12 @@ export function cleanChatMediaUrl(raw: unknown): string {
   if (!s || s.length > 500) return "";
   if (s.includes("\\") || s.includes("..")) return "";
   if (s.startsWith("/") && !s.startsWith("//")) {
-    if (SAFE_LOCAL_MEDIA_RE.test(s) || SAFE_BLOG_MEDIA_RE.test(s) || SAFE_STATIC_IMG_RE.test(s)) {
+    if (
+      SAFE_LOCAL_MEDIA_RE.test(s) ||
+      SAFE_PACK_MEDIA_RE.test(s) ||
+      SAFE_BLOG_MEDIA_RE.test(s) ||
+      SAFE_STATIC_IMG_RE.test(s)
+    ) {
       return s;
     }
     return "";
