@@ -111,7 +111,9 @@ function serveHtmlFile(req: Request, res: Response, indexPath: string, status = 
     return;
   }
   const { cookieHeader } = ensureCsrfToken(req);
-  const result = htmlResponse(html, status, { "cache-control": "no-cache" });
+  const result = htmlResponse(html, status, {
+    "cache-control": "no-store, no-cache, must-revalidate",
+  });
   send(res, cookieHeader ? withSetCookie(result, cookieHeader) : result);
 }
 

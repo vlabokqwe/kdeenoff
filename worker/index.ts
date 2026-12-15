@@ -243,7 +243,7 @@ async function serveWorkerHtml(
   const { cookieHeader } = ensureCsrfToken(req);
   const headers = new Headers();
   headers.set("content-type", "text/html; charset=utf-8");
-  headers.set("cache-control", "no-cache");
+  headers.set("cache-control", "no-store, no-cache, must-revalidate");
   headers.set("x-content-type-options", "nosniff");
   headers.set("referrer-policy", "strict-origin-when-cross-origin");
   if (cookieHeader) headers.append("set-cookie", cookieHeader);

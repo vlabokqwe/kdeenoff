@@ -58,16 +58,16 @@ const ART_PRESETS: readonly {
   video: string;
   theme: BlogCardTheme;
 }[] = [
+  { label: "500 Casino Partner", poster: "/img/deco/blog/partner-500.webp", video: "", theme: "coral" },
+  { label: "500 Casino Badges", poster: "/img/deco/blog/partner-500-cards.webp", video: "", theme: "dark" },
+  { label: "500 Casino Studio", poster: "/img/deco/blog/partner-500-studio.webp", video: "", theme: "coral" },
+  { label: "Halloween Event", poster: "/img/deco/blog/halloween-bg.webp", video: "", theme: "dark" },
   { label: "EmpireDrop Race", poster: "/img/deco/blog/empiredrop-race.webp", video: "", theme: "indigo" },
   { label: "EmpireDrop Boxes", poster: "/img/deco/blog/empiredrop-boxes.webp", video: "", theme: "dark" },
   { label: "Raffle Drum", poster: "/img/deco/blog/raffle-draw.webp", video: "", theme: "indigo" },
   { label: "Raffle Tickets", poster: "/img/deco/blog/raffle-tickets.webp", video: "", theme: "sky" },
   { label: "Code KDEENOFF", poster: "/img/deco/blog/code-kdeenoff.webp", video: "", theme: "dark" },
   { label: "Promo Key", poster: "/img/deco/blog/code-neutral.webp", video: "", theme: "indigo" },
-  { label: "Halloween Event", poster: "/img/deco/blog/halloween-bg.webp", video: "", theme: "dark" },
-  { label: "500 Casino Partner", poster: "/img/deco/blog/partner-500.webp", video: "", theme: "coral" },
-  { label: "500 Casino Badges", poster: "/img/deco/blog/partner-500-cards.webp", video: "", theme: "dark" },
-  { label: "500 Casino Studio", poster: "/img/deco/blog/partner-500-studio.webp", video: "", theme: "coral" },
   { label: "Live Race", poster: "/img/deco/dash-live.webp", video: "/img/deco/dash-live.mp4", theme: "sky" },
   { label: "Raffle Burst", poster: "/img/deco/raffle-burst.webp", video: "/img/deco/raffle-burst.mp4", theme: "indigo" },
   { label: "Bonus Burst", poster: "/img/deco/bonus-burst.webp", video: "/img/deco/bonus-burst.mp4", theme: "coral" },

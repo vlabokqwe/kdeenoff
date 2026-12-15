@@ -7,6 +7,8 @@ const CHAT_KEY = "kdeenoff-chat";
 const CHAT_MODE_KEY = "kdeenoff-chat-mode";
 const DATA_REV_KEY = "kdeenoff-data-rev";
 const ADMIN_CHANNEL = "kdeenoff-admin";
+const ADMIN_REOPEN_KEY = "kdeenoff-admin-reopen";
+const ADMIN_RELOAD_GUARD_KEY = "kdeenoff-admin-bundle";
 
 export type ChatMode = "kick" | "ref";
 export type HomeSection = "home" | "bonus" | "contacts";
@@ -109,9 +111,73 @@ function storedChatMode(): ChatMode {
   }
 }
 
+const VALID_ADMIN_TABS: ReadonlySet<AdminTab> = new Set([
+  "overview",
+  "leaderboards",
+  "raffles",
+  "blog",
+  "chat",
+  "users",
+  "roles",
+  "settings",
+  "audit",
+]);
+
+function readPendingAdminReopen(): OpenAdminOptions | null {
+  try {
+    const raw = sessionStorage.getItem(ADMIN_REOPEN_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+    const tab =
+      typeof parsed.tab === "string" && VALID_ADMIN_TABS.has(parsed.tab as AdminTab)
+        ? (parsed.tab as AdminTab)
+        : "overview";
+    const boardSlug = typeof parsed.boardSlug === "string" ? parsed.boardSlug : null;
+    let blogFocus: AdminBlogFocus = null;
+    if (parsed.blogFocus && typeof parsed.blogFocus === "object") {
+      const bf = parsed.blogFocus as Record<string, unknown>;
+      if (bf.mode === "create" || bf.mode === "header") {
+        blogFocus = { mode: bf.mode };
+      } else if (bf.mode === "edit" && typeof bf.id === "number" && Number.isFinite(bf.id)) {
+        blogFocus = { mode: "edit", id: bf.id };
+      }
+    }
+    return { tab, boardSlug, blogFocus };
+  } catch {
+    return null;
+  }
+}
+
+async function refreshIfStaleBundle(reopenState: OpenAdminOptions): Promise<void> {
+  try {
+    const currentScript = document
+      .querySelector<HTMLScriptElement>('script[type="module"][src*="/assets/index-"]')
+      ?.getAttribute("src");
+    if (!currentScript) return;
+    const res = await fetch(`/?__b=${Date.now()}`, {
+      cache: "no-store",
+      credentials: "same-origin",
+    });
+    if (!res.ok) return;
+    const html = await res.text();
+    const match = /\/assets\/index-[A-Za-z0-9_-]+\.js/.exec(html);
+    if (!match) return;
+    const freshScript = match[0];
+    if (freshScript === currentScript) return;
+    if (sessionStorage.getItem(ADMIN_RELOAD_GUARD_KEY) === freshScript) return;
+    sessionStorage.setItem(ADMIN_RELOAD_GUARD_KEY, freshScript);
+    sessionStorage.setItem(ADMIN_REOPEN_KEY, JSON.stringify(reopenState));
+    window.location.reload();
+  } catch {
+    /* ignore transient network or storage errors */
+  }
+}
+
 export function UiProvider({ children }: { children: ReactNode }) {
   const initialDrawer = useRef(storedMenu()).current;
-  const loaderSeq = useRef(reduceMotion ? 0 : 1);
+  const pendingAdmin = useRef<OpenAdminOptions | null>(readPendingAdminReopen()).current;
+  const loaderSeq = useRef(pendingAdmin || reduceMotion ? 0 : 1);
   const leaveTimer = useRef(0);
   const collapseTimer = useRef(0);
   const scrimTimer = useRef(0);
@@ -122,22 +188,51 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [chatOpen, setChatOpen] = useState(() => document.body.classList.contains("chat-open"));
   const [chatMode, setChatModeState] = useState<ChatMode>(storedChatMode);
   const [homeSection, setHomeSection] = useState<HomeSection>("home");
-  const [loaderRun, setLoaderRun] = useState<number>(() => (reduceMotion ? 0 : 1));
+  const [loaderRun, setLoaderRun] = useState<number>(() => (pendingAdmin || reduceMotion ? 0 : 1));
   const [leavingRun, setLeavingRun] = useState<number>(0);
   const [loaderMode, setLoaderMode] = useState<LoaderMode>("initial");
-  const [adminOpen, setAdminOpen] = useState(false);
-  const [adminTab, setAdminTab] = useState<AdminTab>("overview");
-  const [adminBoardSlug, setAdminBoardSlug] = useState<string | null>(null);
-  const [adminBlogFocus, setAdminBlogFocus] = useState<AdminBlogFocus>(null);
+  const [adminOpen, setAdminOpen] = useState<boolean>(() => Boolean(pendingAdmin));
+  const [adminTab, setAdminTab] = useState<AdminTab>(() => pendingAdmin?.tab ?? "overview");
+  const [adminBoardSlug, setAdminBoardSlug] = useState<string | null>(
+    () => pendingAdmin?.boardSlug ?? null,
+  );
+  const [adminBlogFocus, setAdminBlogFocus] = useState<AdminBlogFocus>(
+    () => pendingAdmin?.blogFocus ?? null,
+  );
   const [raffleModal, setRaffleModal] = useState<RaffleModalState | null>(null);
   const [authModal, setAuthModal] = useState<AuthModalMode | null>(null);
   const [dataRev, setDataRev] = useState(0);
 
+  const adminTabRef = useRef(adminTab);
+  const adminBoardSlugRef = useRef(adminBoardSlug);
+  const adminBlogFocusRef = useRef(adminBlogFocus);
+  adminTabRef.current = adminTab;
+  adminBoardSlugRef.current = adminBoardSlug;
+  adminBlogFocusRef.current = adminBlogFocus;
+
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem(ADMIN_REOPEN_KEY);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   const openAdmin = useCallback((options?: OpenAdminOptions) => {
+    const nextTab = options?.tab ?? adminTabRef.current;
+    const nextBoardSlug =
+      options?.boardSlug !== undefined ? options.boardSlug : adminBoardSlugRef.current;
+    const nextBlogFocus =
+      options?.blogFocus !== undefined ? options.blogFocus : adminBlogFocusRef.current;
     if (options?.tab) setAdminTab(options.tab);
     if (options?.boardSlug !== undefined) setAdminBoardSlug(options.boardSlug);
     if (options?.blogFocus !== undefined) setAdminBlogFocus(options.blogFocus);
     setAdminOpen(true);
+    void refreshIfStaleBundle({
+      tab: nextTab,
+      boardSlug: nextBoardSlug,
+      blogFocus: nextBlogFocus,
+    });
   }, []);
 
   const clearAdminBlogFocus = useCallback(() => {
