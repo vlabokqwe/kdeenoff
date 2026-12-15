@@ -153,6 +153,83 @@ export function MentionAutocompletePopover({
 
 export type ExpressionTab = "gifs" | "stickers" | "emoji";
 
+interface CategoryChipsProps<T extends string> {
+  items: readonly T[];
+  active: T;
+  onSelect: (item: T) => void;
+  ariaLabel: string;
+}
+
+function CategoryChips<T extends string>({
+  items,
+  active,
+  onSelect,
+  ariaLabel,
+}: CategoryChipsProps<T>) {
+  const rowRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!row) return;
+
+    const syncFade = () => {
+      const canLeft = row.scrollLeft > 2;
+      const canRight = row.scrollLeft + row.clientWidth < row.scrollWidth - 2;
+      row.classList.toggle("can-scroll-left", canLeft);
+      row.classList.toggle("can-scroll-right", canRight);
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (row.scrollWidth <= row.clientWidth) return;
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        row.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    };
+
+    syncFade();
+    row.addEventListener("scroll", syncFade, { passive: true });
+    row.addEventListener("wheel", onWheel, { passive: false });
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncFade) : null;
+    ro?.observe(row);
+
+    return () => {
+      row.removeEventListener("scroll", syncFade);
+      row.removeEventListener("wheel", onWheel);
+      ro?.disconnect();
+    };
+  }, [items]);
+
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    const activeEl = row.querySelector<HTMLElement>(".is-active");
+    activeEl?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active]);
+
+  return (
+    <div ref={rowRef} className="rchat-popover__tabs" role="tablist" aria-label={ariaLabel}>
+      {items.map((cat) => {
+        const isFav = cat === "Favorites";
+        const isActive = active === cat;
+        return (
+          <button
+            key={cat}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            className={`rchat-popover__tab${isFav ? " rchat-popover__tab--icon" : ""}${isActive ? " is-active" : ""}`}
+            onClick={() => onSelect(cat)}
+          >
+            {isFav && <StarIcon filled={isActive} />}
+            <span>{cat}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 interface ExpressionPickerProps {
   initialTab?: ExpressionTab;
   onTabChange?: (tab: ExpressionTab) => void;
@@ -434,20 +511,12 @@ export function ExpressionPickerPopover({
             </div>
           </div>
 
-          <div className="rchat-popover__tabs" role="tablist" aria-label="GIF categories">
-            {GIF_CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                role="tab"
-                aria-selected={gifCategory === cat}
-                className={`rchat-popover__tab${gifCategory === cat ? " is-active" : ""}`}
-                onClick={() => setGifCategory(cat)}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
+          <CategoryChips
+            items={GIF_CATEGORIES}
+            active={gifCategory}
+            onSelect={setGifCategory}
+            ariaLabel="GIF categories"
+          />
 
           <div className="rchat-popover__body">
             {isDirectGifUrl ? (
@@ -535,20 +604,12 @@ export function ExpressionPickerPopover({
             </div>
           </div>
 
-          <div className="rchat-popover__tabs" role="tablist" aria-label="Sticker packs">
-            {STICKER_CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                role="tab"
-                aria-selected={stickerCategory === cat}
-                className={`rchat-popover__tab${stickerCategory === cat ? " is-active" : ""}`}
-                onClick={() => setStickerCategory(cat)}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
+          <CategoryChips
+            items={STICKER_CATEGORIES}
+            active={stickerCategory}
+            onSelect={setStickerCategory}
+            ariaLabel="Sticker packs"
+          />
 
           <div className="rchat-popover__body">
             {stickerLoading ? (

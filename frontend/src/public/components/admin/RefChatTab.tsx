@@ -70,7 +70,7 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
   const [savingEdit, setSavingEdit] = useState(false);
 
   // Compose as Player / Persona
-  const [authorName, setAuthorName] = useState("lucky_seven");
+  const [authorName, setAuthorName] = useState("jordy7");
   const [authorBadge, setAuthorBadge] = useState("VIP");
   const [authorColor, setAuthorColor] = useState("#22C55E");
   const [authorAvatar, setAuthorAvatar] = useState("");

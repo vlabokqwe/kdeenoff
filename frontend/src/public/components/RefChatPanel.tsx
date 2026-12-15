@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -50,14 +51,6 @@ const TIME_FMT = new Intl.DateTimeFormat("en-US", {
   hour12: false,
 });
 
-const DAY_TIME_FMT = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-  hour12: false,
-});
-
 const FULL_TIME_FMT = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -67,15 +60,37 @@ const FULL_TIME_FMT = new Intl.DateTimeFormat("en-US", {
   hour12: false,
 });
 
+const DAY_FMT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const DAY_YEAR_FMT = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
+/** Consecutive messages from one author inside this window share a header. */
+const GROUP_WINDOW_MS = 5 * 60_000;
+
+/** Day dividers carry the date, so each message shows only the clock time. */
 function formatChatTime(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  return TIME_FMT.format(ms);
+}
+
+function chatDayKey(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function formatChatDay(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
   const d = new Date(ms);
   const now = new Date();
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  return sameDay ? TIME_FMT.format(d) : DAY_TIME_FMT.format(d);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const key = chatDayKey(ms);
+  if (key === chatDayKey(now.getTime())) return "Today";
+  if (key === chatDayKey(yesterday.getTime())) return "Yesterday";
+  return d.getFullYear() === now.getFullYear() ? DAY_FMT.format(d) : DAY_YEAR_FMT.format(d);
 }
 
 function formatChatFullTime(ms: number): string {
@@ -984,7 +999,17 @@ export function RefChatPanel({
           {!hasOlder && historyLoadedRef.current && (
             <p className="kick-chat__status">This is the beginning of Ref Chat.</p>
           )}
-          {messages.map((msg) => {
+          {messages.map((msg, index) => {
+            const prevMsg = index > 0 ? messages[index - 1] : null;
+            const showDay = !prevMsg || chatDayKey(prevMsg.created_at) !== chatDayKey(msg.created_at);
+            const grouped = Boolean(
+              prevMsg &&
+                !showDay &&
+                !msg.reply &&
+                editingId !== msg.id &&
+                prevMsg.author_name === msg.author_name &&
+                msg.created_at - prevMsg.created_at < GROUP_WINDOW_MS,
+            );
             const avatar = safeAvatar(msg.author_avatar);
             const color = kickColor(msg.author_color);
             const viewerLower = viewerName.trim().toLowerCase();
@@ -997,12 +1022,17 @@ export function RefChatPanel({
             const isReactOpen = reactPopoverMsgId === msg.id;
 
             return (
+              <Fragment key={msg.id}>
+              {showDay && (
+                <div className="rchat-day" role="separator">
+                  <span>{formatChatDay(msg.created_at)}</span>
+                </div>
+              )}
               <div
-                key={msg.id}
                 data-rchat-id={msg.id}
-                className={`kick-chat__msg rchat-msg${isMentioned ? " rchat-msg--mentioned" : ""}${
-                  jumpHighlightId === msg.id ? " is-jump-target" : ""
-                }`}
+                className={`kick-chat__msg rchat-msg${grouped ? " rchat-msg--grouped" : ""}${
+                  isMentioned ? " rchat-msg--mentioned" : ""
+                }${jumpHighlightId === msg.id ? " is-jump-target" : ""}`}
               >
                 {msg.reply && (
                   <div className="rchat-reply-head">
@@ -1043,19 +1073,35 @@ export function RefChatPanel({
                   </div>
                 )}
 
-                <div className="rchat-msg__row">
-                  <div className="rchat-msg__line">
-                    {avatar && (
+                <div className="rchat-msg__body">
+                  <div className="rchat-msg__gutter">
+                    {grouped ? (
+                      <time className="rchat-msg__hover-time" title={formatChatFullTime(msg.created_at)}>
+                        {formatChatTime(msg.created_at)}
+                      </time>
+                    ) : avatar ? (
                       <img
-                        className="kick-chat__avatar"
+                        className="rchat-msg__avatar"
                         src={avatar}
                         alt=""
-                        width={20}
-                        height={20}
+                        width={32}
+                        height={32}
                         loading="lazy"
                         decoding="async"
                       />
+                    ) : (
+                      <span
+                        className="rchat-msg__avatar rchat-msg__avatar--empty"
+                        style={color ? { color, background: `color-mix(in srgb, ${color} 22%, transparent)` } : undefined}
+                        aria-hidden="true"
+                      >
+                        {msg.author_name.slice(0, 1).toUpperCase()}
+                      </span>
                     )}
+                  </div>
+                  <div className="rchat-msg__main">
+                  {!grouped && (
+                  <div className="rchat-msg__head">
                     {msg.author_badge && (
                       <span className="rchat-badge rchat-badge--role">{msg.author_badge}</span>
                     )}
@@ -1071,6 +1117,22 @@ export function RefChatPanel({
                     >
                       {msg.author_name}
                     </button>
+                    {canModerateChat ? (
+                      <button
+                        type="button"
+                        className="rchat-time rchat-time--editable"
+                        title={`Edit timestamp (${formatChatFullTime(msg.created_at)})`}
+                        onClick={() => startEditingMessage(msg)}
+                      >
+                        <time>{formatChatTime(msg.created_at)}</time>
+                      </button>
+                    ) : (
+                      <time className="rchat-time" title={formatChatFullTime(msg.created_at)}>
+                        {formatChatTime(msg.created_at)}
+                      </time>
+                    )}
+                  </div>
+                  )}
 
                     {editingId === msg.id ? (
                       <form
@@ -1140,33 +1202,18 @@ export function RefChatPanel({
                       </form>
                     ) : (
                       msg.content && (
-                        <span className="rchat-msg__text">
+                        <div className="rchat-msg__text">
                           {renderRefChatContent(msg.content, {
                             viewerName,
                             knownNames: knownMentionNames,
                             onMentionClick: eligibility?.canWrite ? insertMentionAtCursor : undefined,
                           })}
-                        </span>
+                        </div>
                       )
                     )}
-                  </div>
 
-                  <div className="rchat-msg__meta">
-                    {canModerateChat ? (
-                      <button
-                        type="button"
-                        className="rchat-time rchat-time--editable"
-                        title={`Edit timestamp (${formatChatFullTime(msg.created_at)})`}
-                        onClick={() => startEditingMessage(msg)}
-                      >
-                        <time>{formatChatTime(msg.created_at)}</time>
-                      </button>
-                    ) : (
-                      <time className="rchat-time" title={formatChatFullTime(msg.created_at)}>
-                        {formatChatTime(msg.created_at)}
-                      </time>
-                    )}
-
+                  {(eligibility?.canWrite || canModerateChat) && (
+                  <div className="rchat-msg__actions">
                     {eligibility?.canWrite && (
                       <>
                         <button
@@ -1232,7 +1279,7 @@ export function RefChatPanel({
                       </>
                     )}
                   </div>
-                </div>
+                  )}
 
                 {msg.media_url && msg.media_kind === "sticker" && (
                   <div className="rchat-sticker-wrap">
@@ -1313,6 +1360,9 @@ export function RefChatPanel({
                   </div>
                 )}
 
+                  </div>
+                </div>
+
                 {isReactOpen && (
                   <ReactionPickerPopover
                     onPickReaction={(reaction) => void handleToggleReaction(msg.id, reaction)}
@@ -1320,6 +1370,7 @@ export function RefChatPanel({
                   />
                 )}
               </div>
+              </Fragment>
             );
           })}
           </>
