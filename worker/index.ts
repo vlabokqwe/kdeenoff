@@ -21,6 +21,12 @@ import { BOARD_SLUG_ROUTE_RE, ROUTE_ID_RE } from "../backend/src/common/validati
 import { AppConfig } from "../backend/src/config/app-config";
 import { DevAccountService } from "../backend/src/dev-account/dev-account.service";
 import { RefChatService } from "../backend/src/ref-chat/ref-chat.service";
+import {
+  hasOpenStickerSource,
+  isOpenStickerPackFile,
+  setOpenStickerSource,
+  type OpenStickerSource,
+} from "../backend/src/ref-chat/ref-chat-open-stickers";
 import { KickService } from "../backend/src/kick/kick.service";
 import { normalizeKickHandle } from "../backend/src/leaderboards/lb-avatar";
 import { LeaderboardsService } from "../backend/src/leaderboards/leaderboards.service";
@@ -222,6 +228,19 @@ async function fetchStaticAsset(
     status: assetRes.status,
     headers,
   });
+}
+
+/** Loads the Ref Chat sticker pack file lists shipped by the build (dist/chat-packs/manifest.json). */
+async function ensureStickerManifest(env: WorkerEnv, request: Request): Promise<void> {
+  if (hasOpenStickerSource()) return;
+  try {
+    const res = await env.ASSETS.fetch(
+      new Request(new URL("/chat-packs/manifest.json", request.url).toString(), { method: "GET" }),
+    );
+    if (res.ok) setOpenStickerSource((await res.json()) as OpenStickerSource);
+  } catch {
+    /* sticker packs stay empty; the rest of the chat keeps working */
+  }
 }
 
 async function serveWorkerHtml(
@@ -454,7 +473,21 @@ export default {
           if (method !== "GET" && method !== "HEAD") {
             return toWebResponse(methodNotAllowed(req.method), method);
           }
+          await ensureStickerManifest(env, request);
           return toWebResponse(await services.refChat.handleGetStickers(req), method);
+        }
+        const chatPackMatch = /^\/api\/chat\/ref\/pack\/(blobcat|fluent-3d)\/([A-Za-z0-9_.-]+\.(?:png|webp))$/.exec(
+          cleanApi,
+        );
+        if (chatPackMatch) {
+          if (method !== "GET" && method !== "HEAD") {
+            return toWebResponse(methodNotAllowed(req.method), method);
+          }
+          await ensureStickerManifest(env, request);
+          const [, pack, file] = chatPackMatch;
+          if (!isOpenStickerPackFile(pack, file)) return toWebResponse(notFound(), method);
+          const asset = await fetchStaticAsset(env, request, `/chat-packs/${pack}/${file}`, true);
+          return asset ?? toWebResponse(notFound(), method);
         }
         if (cleanApi === "/api/chat/ref/media") {
           if (method !== "POST") {

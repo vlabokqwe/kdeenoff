@@ -1,5 +1,6 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -40,5 +41,30 @@ cpSync(publicSrc, outDir, { recursive: true });
 mkdirSync(outAdminDir, { recursive: true });
 cpSync(adminSrc, outAdminDir, { recursive: true });
 
-console.log("[cf-dist] Assembled Cloudflare static assets into dist/");
+// Ref Chat sticker packs: the Worker has no node_modules at runtime, so the pack images and the
+// file lists the sticker catalog is built from ship as static assets under dist/chat-packs/.
+const backendRequire = createRequire(resolve(rootDir, "backend", "package.json"));
+const blobcatDir = dirname(backendRequire.resolve("blobcat/package.json"));
+const fluentDir = join(dirname(backendRequire.resolve("@lobehub/fluent-emoji-3d/package.json")), "assets");
+const emojilibAll = JSON.parse(readFileSync(backendRequire.resolve("@lobehub/emojilib/index.json"), "utf8"));
+
+const blobcatFiles = readdirSync(blobcatDir).filter((f) => /^[A-Za-z0-9_.-]+\.png$/i.test(f));
+const fluentFiles = readdirSync(fluentDir).filter((f) => /^[0-9a-f-]+\.webp$/i.test(f));
+const fluentSet = new Set(fluentFiles);
+const emojilib = {};
+for (const [emoji, slug] of Object.entries(emojilibAll)) {
+  const code = [...emoji].map((c) => c.codePointAt(0)?.toString(16)).filter(Boolean).join("-");
+  if (code && fluentSet.has(`${code}.webp`)) emojilib[emoji] = slug;
+}
+
+const packsOut = resolve(outDir, "chat-packs");
+mkdirSync(resolve(packsOut, "blobcat"), { recursive: true });
+mkdirSync(resolve(packsOut, "fluent-3d"), { recursive: true });
+for (const f of blobcatFiles) cpSync(join(blobcatDir, f), resolve(packsOut, "blobcat", f));
+for (const f of fluentFiles) cpSync(join(fluentDir, f), resolve(packsOut, "fluent-3d", f));
+writeFileSync(resolve(packsOut, "manifest.json"), JSON.stringify({ blobcatFiles, fluentFiles, emojilib }));
+
+console.log(
+  `[cf-dist] Assembled Cloudflare static assets into dist/ (+${blobcatFiles.length + fluentFiles.length} chat pack files)`,
+);
 

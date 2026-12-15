@@ -18,14 +18,56 @@ export interface OpenStickerCatalogEntry {
   source: "pack";
 }
 
-const BLOBCAT_DIR = path.dirname(require.resolve("blobcat/package.json"));
-const FLUENT_3D_ASSETS_DIR = path.join(
-  path.dirname(require.resolve("@lobehub/fluent-emoji-3d/package.json")),
-  "assets",
-);
-const EMOJILIB = JSON.parse(
-  fs.readFileSync(require.resolve("@lobehub/emojilib/index.json"), "utf8"),
-) as Record<string, string>;
+/**
+ * File lists + emoji slug map the packs are built from. On Node they are read from node_modules;
+ * in the Cloudflare Worker (no node_modules at runtime) the build ships them as
+ * `dist/chat-packs/manifest.json` and the Worker injects them via `setOpenStickerSource`.
+ */
+export interface OpenStickerSource {
+  blobcatFiles: string[];
+  fluentFiles: string[];
+  emojilib: Record<string, string>;
+}
+
+interface NodeStickerDirs {
+  blobcatDir: string;
+  fluentDir: string;
+}
+
+let injectedSource: OpenStickerSource | null = null;
+let nodeDirs: NodeStickerDirs | null = null;
+
+/** Node's CommonJS `require` when it can resolve packages (not the bundler shim in the Worker). */
+function nodeRequire(): NodeJS.Require | null {
+  try {
+    return typeof require === "function" && typeof require.resolve === "function" ? require : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadNodeSource(): OpenStickerSource | null {
+  const req = nodeRequire();
+  if (!req) return null;
+  try {
+    const blobcatDir = path.dirname(req.resolve("blobcat/package.json"));
+    const fluentDir = path.join(
+      path.dirname(req.resolve("@lobehub/fluent-emoji-3d/package.json")),
+      "assets",
+    );
+    const emojilib = JSON.parse(
+      fs.readFileSync(req.resolve("@lobehub/emojilib/index.json"), "utf8"),
+    ) as Record<string, string>;
+    nodeDirs = { blobcatDir, fluentDir };
+    return {
+      blobcatFiles: fs.readdirSync(blobcatDir),
+      fluentFiles: fs.readdirSync(fluentDir),
+      emojilib,
+    };
+  } catch {
+    return null;
+  }
+}
 
 const BLOBCAT_TOKENS = [
   "attention",
@@ -699,10 +741,8 @@ function classifyFluentSlug(slug: string): OpenStickerPackCategory | null {
   return null;
 }
 
-function buildBlobcatPack(): { entries: OpenStickerCatalogEntry[]; files: Set<string> } {
-  const rawFiles = fs
-    .readdirSync(BLOBCAT_DIR)
-    .filter((f) => /^[A-Za-z0-9_.-]+\.png$/i.test(f));
+function buildBlobcatPack(source: OpenStickerSource): { entries: OpenStickerCatalogEntry[]; files: Set<string> } {
+  const rawFiles = source.blobcatFiles.filter((f) => /^[A-Za-z0-9_.-]+\.png$/i.test(f));
   rawFiles.sort((a, b) => {
     const aAnim = a.toLowerCase().startsWith("ablob") ? 0 : 1;
     const bAnim = b.toLowerCase().startsWith("ablob") ? 0 : 1;
@@ -729,13 +769,11 @@ function buildBlobcatPack(): { entries: OpenStickerCatalogEntry[]; files: Set<st
   return { entries, files };
 }
 
-function buildFluent3dPacks(): {
+function buildFluent3dPacks(source: OpenStickerSource): {
   entries: OpenStickerCatalogEntry[];
   files: Set<string>;
 } {
-  const rawFiles = fs
-    .readdirSync(FLUENT_3D_ASSETS_DIR)
-    .filter((f) => /^[0-9a-f-]+\.webp$/i.test(f));
+  const rawFiles = source.fluentFiles.filter((f) => /^[0-9a-f-]+\.webp$/i.test(f));
   const files = new Set(rawFiles);
 
   const featuredOrder = new Map<string, number>();
@@ -746,7 +784,7 @@ function buildFluent3dPacks(): {
   const entriesWithRank: Array<{ entry: OpenStickerCatalogEntry; rank: number }> = [];
   const seenUrls = new Set<string>();
 
-  for (const [emoji, slug] of Object.entries(EMOJILIB)) {
+  for (const [emoji, slug] of Object.entries(source.emojilib)) {
     const pack = classifyFluentSlug(slug);
     if (!pack) continue;
     const code = [...emoji]
@@ -783,16 +821,59 @@ function buildFluent3dPacks(): {
   return { entries: entriesWithRank.map((x) => x.entry), files };
 }
 
-const BLOBCAT_PACK = buildBlobcatPack();
-const FLUENT_PACKS = buildFluent3dPacks();
+type BuiltPack = { entries: OpenStickerCatalogEntry[]; files: Set<string> };
+interface BuiltPacks {
+  blobcat: BuiltPack;
+  fluent: BuiltPack;
+  all: readonly OpenStickerCatalogEntry[];
+}
 
-function buildInterleavedAllStickers(): OpenStickerCatalogEntry[] {
+const EMPTY_SOURCE: OpenStickerSource = { blobcatFiles: [], fluentFiles: [], emojilib: {} };
+let builtPacks: BuiltPacks | null = null;
+
+/** Injects pack file lists (Cloudflare Worker). Rebuilds the catalog on next use. */
+export function setOpenStickerSource(source: OpenStickerSource): void {
+  injectedSource = {
+    blobcatFiles: Array.isArray(source?.blobcatFiles) ? source.blobcatFiles.map(String) : [],
+    fluentFiles: Array.isArray(source?.fluentFiles) ? source.fluentFiles.map(String) : [],
+    emojilib:
+      source?.emojilib && typeof source.emojilib === "object" ? source.emojilib : {},
+  };
+  builtPacks = null;
+}
+
+export function hasOpenStickerSource(): boolean {
+  return injectedSource !== null;
+}
+
+/** Built lazily so importing this module never touches the filesystem (Worker-safe). */
+function getPacks(): BuiltPacks {
+  if (builtPacks) return builtPacks;
+  const source = injectedSource ?? loadNodeSource() ?? EMPTY_SOURCE;
+  const blobcat = buildBlobcatPack(source);
+  const fluent = buildFluent3dPacks(source);
+  builtPacks = { blobcat, fluent, all: buildInterleavedAllStickers(blobcat, fluent) };
+  return builtPacks;
+}
+
+/** True when `file` is a real asset of `pack` (used by the Worker to serve packs from static assets). */
+export function isOpenStickerPackFile(pack: string, file: string): boolean {
+  const packs = getPacks();
+  if (pack === "blobcat") return packs.blobcat.files.has(file);
+  if (pack === "fluent-3d") return packs.fluent.files.has(file);
+  return false;
+}
+
+function buildInterleavedAllStickers(
+  blobcatPack: BuiltPack,
+  fluentPacks: BuiltPack,
+): OpenStickerCatalogEntry[] {
   const byPack: Record<OpenStickerPackCategory, OpenStickerCatalogEntry[]> = {
-    Blobcat: BLOBCAT_PACK.entries,
-    Reactions: FLUENT_PACKS.entries.filter((e) => e.pack === "Reactions"),
-    Gaming: FLUENT_PACKS.entries.filter((e) => e.pack === "Gaming"),
-    Mascots: FLUENT_PACKS.entries.filter((e) => e.pack === "Mascots"),
-    "Food & Fun": FLUENT_PACKS.entries.filter((e) => e.pack === "Food & Fun"),
+    Blobcat: blobcatPack.entries,
+    Reactions: fluentPacks.entries.filter((e) => e.pack === "Reactions"),
+    Gaming: fluentPacks.entries.filter((e) => e.pack === "Gaming"),
+    Mascots: fluentPacks.entries.filter((e) => e.pack === "Mascots"),
+    "Food & Fun": fluentPacks.entries.filter((e) => e.pack === "Food & Fun"),
   };
 
   const out: OpenStickerCatalogEntry[] = [];
@@ -803,7 +884,7 @@ function buildInterleavedAllStickers(): OpenStickerCatalogEntry[] {
     "Mascots",
     "Food & Fun",
   ];
-  const maxLen = Math.max(...order.map((p) => byPack[p].length));
+  const maxLen = Math.max(0, ...order.map((p) => byPack[p].length));
   for (let round = 0; round < maxLen; round += 4) {
     for (const pack of order) {
       const slice = byPack[pack].slice(round, round + 4);
@@ -812,8 +893,6 @@ function buildInterleavedAllStickers(): OpenStickerCatalogEntry[] {
   }
   return out;
 }
-
-const ALL_OPEN_STICKERS: readonly OpenStickerCatalogEntry[] = buildInterleavedAllStickers();
 
 const ASSET_CACHE = new Map<string, Buffer>();
 
@@ -827,13 +906,15 @@ export function readOpenStickerPackAsset(
     return null;
   }
 
+  const packs = getPacks();
+  if (!nodeDirs) return null; // no node_modules on disk (Worker serves packs from static assets)
   let fullPath = "";
   let mime = "";
-  if (cleanPack === "blobcat" && BLOBCAT_PACK.files.has(cleanFile)) {
-    fullPath = path.join(BLOBCAT_DIR, cleanFile);
+  if (cleanPack === "blobcat" && packs.blobcat.files.has(cleanFile)) {
+    fullPath = path.join(nodeDirs.blobcatDir, cleanFile);
     mime = "image/png";
-  } else if (cleanPack === "fluent-3d" && FLUENT_PACKS.files.has(cleanFile)) {
-    fullPath = path.join(FLUENT_3D_ASSETS_DIR, cleanFile);
+  } else if (cleanPack === "fluent-3d" && packs.fluent.files.has(cleanFile)) {
+    fullPath = path.join(nodeDirs.fluentDir, cleanFile);
     mime = "image/webp";
   } else {
     return null;
@@ -842,7 +923,11 @@ export function readOpenStickerPackAsset(
   const cacheKey = `${cleanPack}:${cleanFile}`;
   let bytes = ASSET_CACHE.get(cacheKey);
   if (!bytes) {
-    bytes = fs.readFileSync(fullPath);
+    try {
+      bytes = fs.readFileSync(fullPath);
+    } catch {
+      return null;
+    }
     if (ASSET_CACHE.size >= 500) {
       const firstKey = ASSET_CACHE.keys().next().value;
       if (firstKey) ASSET_CACHE.delete(firstKey);
@@ -864,15 +949,16 @@ export function queryOpenStickers(opts: {
   const qLower = String(opts.q || "").trim().toLowerCase();
   const trLower = String(opts.translatedQ || "").trim().toLowerCase();
 
+  const allStickers = getPacks().all;
   let pool: readonly OpenStickerCatalogEntry[];
   if (!catLower || catLower === "all" || catLower === "trending") {
-    pool = ALL_OPEN_STICKERS;
+    pool = allStickers;
   } else if (catLower === "memes") {
-    pool = ALL_OPEN_STICKERS.filter(
+    pool = allStickers.filter(
       (s) => s.pack === "Blobcat" || s.pack === "Reactions",
     );
   } else {
-    pool = ALL_OPEN_STICKERS.filter((s) => s.pack.toLowerCase() === catLower);
+    pool = allStickers.filter((s) => s.pack.toLowerCase() === catLower);
   }
 
   let filtered: OpenStickerCatalogEntry[];
