@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -19,6 +20,7 @@ import {
   hasAdminPermission,
   type RefChatEligibility,
   type RefChatGifItem,
+  type RefChatHistoryResponse,
   type RefChatMediaKind,
   type RefChatMentionUser,
   type RefChatMessage,
@@ -223,6 +225,8 @@ export function RefChatPanel({
   });
   const [mentionables, setMentionables] = useState<RefChatMentionUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hasOlder, setHasOlder] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
 
   const [draft, setDraft] = useState("");
   const [cursorPos, setCursorPos] = useState(0);
@@ -258,6 +262,14 @@ export function RefChatPanel({
   const lastSeenIdRef = useRef(0);
   const activeRef = useRef(active);
   activeRef.current = active;
+  const messagesRef = useRef<RefChatMessage[]>(messages);
+  messagesRef.current = messages;
+  const hasOlderRef = useRef(hasOlder);
+  hasOlderRef.current = hasOlder;
+  /** Set once the viewer scrolled back; polls then merge the latest window instead of replacing. */
+  const historyLoadedRef = useRef(false);
+  const loadingOlderRef = useRef(false);
+  const scrollRestoreRef = useRef<{ height: number; top: number } | null>(null);
 
   const viewerName = eligibility?.viewerName || "";
 
@@ -316,7 +328,20 @@ export function RefChatPanel({
         });
         if (signal?.aborted) return;
         const incoming = Array.isArray(res.messages) ? res.messages : [];
-        setMessages(incoming);
+        if (!historyLoadedRef.current || incoming.length === 0) {
+          setMessages(incoming);
+          setHasOlder(Boolean(res.hasMore));
+        } else {
+          const first = incoming[0];
+          setMessages((prev) => [
+            ...prev.filter(
+              (m) =>
+                m.created_at < first.created_at ||
+                (m.created_at === first.created_at && m.id < first.id),
+            ),
+            ...incoming,
+          ]);
+        }
         setPinnedMessage(res.pinnedMessage || null);
         setEligibility(res.eligibility || null);
         if (res.settings) setSettings(res.settings);
@@ -341,18 +366,59 @@ export function RefChatPanel({
   );
 
   useEffect(() => {
-    if (active) {
-      const newestId = messages.reduce((max, m) => (m.id > max ? m.id : max), 0);
-      if (newestId > lastSeenIdRef.current) lastSeenIdRef.current = newestId;
-      onUnreadChange(false);
-      pinnedScrollRef.current = true;
-      stickToBottom();
-    }
-  }, [active, messages, onUnreadChange, stickToBottom]);
+    if (!active) return;
+    const newestId = messages.reduce((max, m) => (m.id > max ? m.id : max), 0);
+    if (newestId > lastSeenIdRef.current) lastSeenIdRef.current = newestId;
+    onUnreadChange(false);
+  }, [active, messages, onUnreadChange]);
+
+  useEffect(() => {
+    if (!active) return;
+    pinnedScrollRef.current = true;
+    stickToBottom();
+  }, [active, stickToBottom]);
+
+  useLayoutEffect(() => {
+    const restore = scrollRestoreRef.current;
+    const log = logRef.current;
+    if (!restore || !log) return;
+    scrollRestoreRef.current = null;
+    log.scrollTop = log.scrollHeight - restore.height + restore.top;
+  }, [messages]);
 
   useEffect(() => {
     stickToBottom();
   }, [messages, stickToBottom]);
+
+  const loadOlder = useCallback(async () => {
+    if (loadingOlderRef.current || !hasOlderRef.current) return;
+    const oldest = messagesRef.current[0];
+    if (!oldest) return;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const res = await getJson<RefChatHistoryResponse>(
+        `/api/chat/ref?before=${encodeURIComponent(String(oldest.id))}`,
+        { cache: "no-store" },
+      );
+      const older = Array.isArray(res.messages) ? res.messages : [];
+      historyLoadedRef.current = true;
+      setHasOlder(Boolean(res.hasMore));
+      if (older.length > 0) {
+        const log = logRef.current;
+        scrollRestoreRef.current = log ? { height: log.scrollHeight, top: log.scrollTop } : null;
+        setMessages((prev) => {
+          const ids = new Set(prev.map((m) => m.id));
+          return [...older.filter((m) => !ids.has(m.id)), ...prev];
+        });
+      }
+    } catch {
+      /* keep current history on transient error */
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, []);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -406,6 +472,9 @@ export function RefChatPanel({
     const log = logRef.current;
     if (!log) return;
     pinnedScrollRef.current = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+    if (log.scrollTop < 120 && hasOlderRef.current && !loadingOlderRef.current) {
+      void loadOlder();
+    }
   };
 
   const focusComposer = useCallback(() => {
@@ -910,7 +979,12 @@ export function RefChatPanel({
         ) : messages.length === 0 ? (
           <p className="kick-chat__status">No messages yet. Start the action in Ref Chat.</p>
         ) : (
-          messages.map((msg) => {
+          <>
+          {loadingOlder && <p className="kick-chat__status">Loading older messages…</p>}
+          {!hasOlder && historyLoadedRef.current && (
+            <p className="kick-chat__status">This is the beginning of Ref Chat.</p>
+          )}
+          {messages.map((msg) => {
             const avatar = safeAvatar(msg.author_avatar);
             const color = kickColor(msg.author_color);
             const viewerLower = viewerName.trim().toLowerCase();
@@ -1247,7 +1321,8 @@ export function RefChatPanel({
                 )}
               </div>
             );
-          })
+          })}
+          </>
         )}
       </div>
 

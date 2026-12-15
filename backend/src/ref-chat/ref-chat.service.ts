@@ -1,6 +1,7 @@
 /**
  * Ref Chat.
  *   GET  /api/chat/ref                 -> latest messages + eligibility + settings + mentionables + customStickers
+ *   GET  /api/chat/ref?before=:id      -> older history page before message :id ({ messages, hasMore })
  *   POST /api/chat/ref                 -> send message (text, reply, image/GIF/sticker, @mentions)
  *   GET  /api/chat/ref/gifs            -> live internet GIFs (7TV + optional KLIPY/GIPHY) + custom GIFs
  *   GET  /api/chat/ref/stickers        -> open-source sticker packs (Blobcat + Fluent 3D) + custom stickers
@@ -153,6 +154,13 @@ const REACTION_KEY_RE = /^[A-Za-z0-9:_-]{2,64}$/;
 const MAX_CHAT_MEDIA_BYTES = 1_850_000;
 const MAX_REACTIONS_PER_MSG = 12;
 const MEDIA_CACHE_TTL_MS = 120_000;
+/** Latest messages returned by the main chat read. */
+const CHAT_LATEST_LIMIT = 80;
+/** Page size for scroll-back history (`GET /api/chat/ref?before=<id>`). */
+const CHAT_HISTORY_PAGE = 60;
+/** History retention: once the log grows past the high-water mark it is trimmed to the keep size. */
+const CHAT_TRIM_HIGH_WATER = 6000;
+const CHAT_TRIM_KEEP = 5000;
 
 function cleanColor(raw: unknown): string {
   const s = asTrimmed(raw);
@@ -890,18 +898,47 @@ export class RefChatService {
     const countRow = await this.db.first<{ c: number }>(
       `SELECT COUNT(*) AS c FROM ref_chat_messages`,
     );
-    if (Number(countRow?.c || 0) <= 400) return;
+    if (Number(countRow?.c || 0) <= CHAT_TRIM_HIGH_WATER) return;
     await this.db.run(
       `DELETE FROM ref_chat_messages
        WHERE pinned = 0
          AND id NOT IN (
-           SELECT id FROM ref_chat_messages ORDER BY created_at DESC, id DESC LIMIT 300
+           SELECT id FROM ref_chat_messages ORDER BY created_at DESC, id DESC LIMIT ?
          )`,
+      CHAT_TRIM_KEEP,
     );
     await this.cleanupOrphanedChatData();
   }
 
+  /** Older messages strictly before the anchor message, oldest first. */
+  private async handleGetChatHistory(req: Request, beforeId: number): Promise<HttpResult> {
+    const anchor = await this.db.first<{ id: number; created_at: number }>(
+      `SELECT id, created_at FROM ref_chat_messages WHERE id = ?`,
+      beforeId,
+    );
+    if (!anchor) return jsonResponse({ messages: [], hasMore: false });
+    const anchorTs = Number(anchor.created_at) || 0;
+    const rowsDesc = await this.db.all<Row>(
+      `${MESSAGE_WITH_REPLY_SELECT}
+       WHERE m.created_at < ? OR (m.created_at = ? AND m.id < ?)
+       ORDER BY m.created_at DESC, m.id DESC
+       LIMIT ?`,
+      anchorTs,
+      anchorTs,
+      Number(anchor.id),
+      CHAT_HISTORY_PAGE + 1,
+    );
+    const hasMore = rowsDesc.length > CHAT_HISTORY_PAGE;
+    const rows = rowsDesc.slice(0, CHAT_HISTORY_PAGE).reverse();
+    const loaded = await this.session.loadPerson(req);
+    const messages = await this.hydrateMessages(rows, loaded.person?.id ?? null, false);
+    return jsonResponse({ messages, hasMore });
+  }
+
   async handleGetChat(req: Request): Promise<HttpResult> {
+    const beforeId = parsePositiveId(searchParams(req).get("before"));
+    if (beforeId) return this.handleGetChatHistory(req, beforeId);
+
     const settings = await this.loadChatSettings();
     try {
       await this.maybeRunAutoSim(settings);
@@ -912,11 +949,12 @@ export class RefChatService {
     const loaded = await this.session.loadPerson(req);
     const viewerPersonId = loaded.person?.id ?? null;
 
-    const [rowsDesc, pinnedRow, eligibility, customStickerRows] = await Promise.all([
+    const [latestRowsDesc, pinnedRow, eligibility, customStickerRows] = await Promise.all([
       this.db.all<Row>(
         `${MESSAGE_WITH_REPLY_SELECT}
          ORDER BY m.created_at DESC, m.id DESC
-         LIMIT 80`,
+         LIMIT ?`,
+        CHAT_LATEST_LIMIT + 1,
       ),
       this.db.first<Row>(
         `${MESSAGE_WITH_REPLY_SELECT}
@@ -933,7 +971,8 @@ export class RefChatService {
       ),
     ]);
 
-    const rows = rowsDesc.reverse();
+    const hasMore = latestRowsDesc.length > CHAT_LATEST_LIMIT;
+    const rows = latestRowsDesc.slice(0, CHAT_LATEST_LIMIT).reverse();
     const hydrateInput = pinnedRow && !rows.some((r) => Number(r.id) === Number(pinnedRow.id))
       ? [...rows, pinnedRow]
       : rows;
@@ -947,6 +986,7 @@ export class RefChatService {
 
     return jsonResponse({
       messages,
+      hasMore,
       pinnedMessage,
       eligibility,
       settings: {

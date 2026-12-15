@@ -362,9 +362,16 @@ export interface RefChatSettings {
 
 export interface RefChatResponse {
   messages: RefChatMessage[];
+  /** True when older messages exist before the returned window (scroll-back history). */
+  hasMore?: boolean;
   pinnedMessage: RefChatMessage | null;
   eligibility: RefChatEligibility;
   settings: RefChatSettings;
   mentionables?: RefChatMentionUser[];
   customStickers?: RefChatCatalogItem[];
+}
+
+export interface RefChatHistoryResponse {
+  messages: RefChatMessage[];
+  hasMore: boolean;
 }
