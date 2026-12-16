@@ -29,7 +29,10 @@ import {
 } from "../backend/src/ref-chat/ref-chat-open-stickers";
 import { KickService } from "../backend/src/kick/kick.service";
 import { normalizeKickHandle } from "../backend/src/leaderboards/lb-avatar";
-import { LeaderboardsService } from "../backend/src/leaderboards/leaderboards.service";
+import {
+  buildLeaderboardAvatarHttpResult,
+  LeaderboardsService,
+} from "../backend/src/leaderboards/leaderboards.service";
 import { BlogService } from "../backend/src/blog/blog.service";
 import { PartnerSyncService } from "../backend/src/partner-sync/partner-sync.service";
 import { RafflesService } from "../backend/src/raffles/raffles.service";
@@ -200,11 +203,32 @@ function toWebResponse(result: HttpResult, method: string): Response {
   return new Response(result.body as BodyInit, { status: result.status, headers });
 }
 
+function staticCacheControl(pathname: string): string {
+  if (
+    pathname.startsWith("/assets/") ||
+    pathname.startsWith("/admin/assets/") ||
+    pathname.startsWith("/chat-packs/")
+  ) {
+    return "public, max-age=31536000, immutable";
+  }
+  if (pathname.startsWith("/fonts/")) {
+    return "public, max-age=604800, immutable";
+  }
+  if (
+    pathname.startsWith("/img/") ||
+    pathname === "/favicon.ico" ||
+    pathname === "/favicon.png"
+  ) {
+    return "public, max-age=3600, stale-while-revalidate=86400";
+  }
+  return "public, max-age=0, must-revalidate";
+}
+
 async function fetchStaticAsset(
   env: WorkerEnv,
   request: Request,
   assetPathname: string,
-  immutable: boolean,
+  cacheControl: string,
 ): Promise<Response | null> {
   const assetUrl = new URL(assetPathname, request.url);
   const fwdHeaders = new Headers();
@@ -220,10 +244,7 @@ async function fetchStaticAsset(
 
   const headers = new Headers(assetRes.headers);
   headers.set("x-content-type-options", "nosniff");
-  headers.set(
-    "cache-control",
-    immutable ? "public, max-age=31536000, immutable" : "public, max-age=0, must-revalidate",
-  );
+  headers.set("cache-control", cacheControl);
   return new Response(method === "HEAD" || assetRes.status === 304 ? null : assetRes.body, {
     status: assetRes.status,
     headers,
@@ -275,17 +296,95 @@ export default {
   async fetch(request: Request, env: WorkerEnv, _ctx: WorkerExecutionContext): Promise<Response> {
     const method = request.method.toUpperCase();
     try {
-      await ensureD1Migrated(env.DB);
-
       const url = new URL(request.url);
       const req = toExpressLikeRequest(request, url);
       const raw = rawPath(req);
       const pathname = normalizedPath(req);
       const search = rawSearch(req);
+
+      const isAdminApi = isAdminPath(raw, "/api/admin") || isAdminPath(pathname, "/api/admin");
+      const isApi =
+        isAdminApi ||
+        pathname === "/api" ||
+        pathname.startsWith("/api/") ||
+        isAdminPath(raw, "/api") ||
+        isAdminPath(pathname, "/api");
+      const isAdminUi =
+        !isApi && (isAdminPath(raw, "/admin") || isAdminPath(pathname, "/admin"));
+
+      // Fast-path public static assets & SPA HTML without touching D1
+      if (!isApi && !isAdminUi) {
+        if (method !== "GET" && method !== "HEAD") {
+          return toWebResponse(methodNotAllowed(req.method), method);
+        }
+
+        if (pathname !== "/" && pathname.toLowerCase() !== "/index.html" && !pathname.endsWith("/")) {
+          const staticRes = await fetchStaticAsset(
+            env,
+            request,
+            pathname,
+            staticCacheControl(pathname),
+          );
+          if (staticRes) return staticRes;
+        }
+
+        if (pathname === "/news" || pathname === "/news/") {
+          return toWebResponse(redirect(`/blog/${search}`, {}, 301), method);
+        }
+
+        if (isKnownSlashlessPublicRoute(pathname)) {
+          return toWebResponse(redirect(`${pathname}/${search}`, {}, 301), method);
+        }
+
+        if (isKnownWithSlashPublicRoute(pathname)) {
+          return serveWorkerHtml(env, request, req, "/index.html", 200);
+        }
+
+        return serveWorkerHtml(env, request, req, "/index.html", 404);
+      }
+
+      // Fast-path D1-free API endpoints (generated SVG avatars and static sticker packs)
+      if (isApi && !isAdminApi) {
+        const cleanApi =
+          pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+
+        const avatarMatch = /^\/api\/leaderboards\/avatar\/([^/]+)$/.exec(cleanApi);
+        if (avatarMatch) {
+          const seed = safeDecodeSegment(avatarMatch[1]);
+          if (seed == null) return toWebResponse(notFound(), method);
+          if (method !== "GET" && method !== "HEAD") {
+            return toWebResponse(methodNotAllowed(req.method), method);
+          }
+          const preset = url.searchParams.get("preset") ?? undefined;
+          return toWebResponse(buildLeaderboardAvatarHttpResult(seed, preset), method);
+        }
+
+        const chatPackMatch =
+          /^\/api\/chat\/ref\/pack\/(blobcat|fluent-3d)\/([A-Za-z0-9_.-]+\.(?:png|webp))$/.exec(
+            cleanApi,
+          );
+        if (chatPackMatch) {
+          if (method !== "GET" && method !== "HEAD") {
+            return toWebResponse(methodNotAllowed(req.method), method);
+          }
+          await ensureStickerManifest(env, request);
+          const [, pack, file] = chatPackMatch;
+          if (!isOpenStickerPackFile(pack, file)) return toWebResponse(notFound(), method);
+          const asset = await fetchStaticAsset(
+            env,
+            request,
+            `/chat-packs/${pack}/${file}`,
+            "public, max-age=31536000, immutable",
+          );
+          return asset ?? toWebResponse(notFound(), method);
+        }
+      }
+
+      await ensureD1Migrated(env.DB);
       const services = buildServices(env);
 
       // 1. Admin API gate & routing
-      if (isAdminPath(raw, "/api/admin") || isAdminPath(pathname, "/api/admin")) {
+      if (isAdminApi) {
         const gate = await services.access.requireStaff(req);
         if (!gate.ok) {
           return toWebResponse(jsonResponse({ error: gate.error }, gate.status), method);
@@ -294,12 +393,7 @@ export default {
       }
 
       // 2. Public & authenticated API routes
-      if (
-        pathname === "/api" ||
-        pathname.startsWith("/api/") ||
-        isAdminPath(raw, "/api") ||
-        isAdminPath(pathname, "/api")
-      ) {
+      if (isApi) {
         const cleanApi =
           pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
 
@@ -323,16 +417,6 @@ export default {
             return toWebResponse(methodNotAllowed(req.method), method);
           }
           return toWebResponse(await services.leaderboards.handleListHistory(), method);
-        }
-        const avatarMatch = /^\/api\/leaderboards\/avatar\/([^/]+)$/.exec(cleanApi);
-        if (avatarMatch) {
-          const seed = safeDecodeSegment(avatarMatch[1]);
-          if (seed == null) return toWebResponse(notFound(), method);
-          if (method !== "GET" && method !== "HEAD") {
-            return toWebResponse(methodNotAllowed(req.method), method);
-          }
-          const preset = url.searchParams.get("preset") ?? undefined;
-          return toWebResponse(services.leaderboards.handleGetAvatar(seed, preset), method);
         }
         const boardMatch = /^\/api\/leaderboards\/([^/]+)$/.exec(cleanApi);
         if (boardMatch) {
@@ -476,19 +560,6 @@ export default {
           await ensureStickerManifest(env, request);
           return toWebResponse(await services.refChat.handleGetStickers(req), method);
         }
-        const chatPackMatch = /^\/api\/chat\/ref\/pack\/(blobcat|fluent-3d)\/([A-Za-z0-9_.-]+\.(?:png|webp))$/.exec(
-          cleanApi,
-        );
-        if (chatPackMatch) {
-          if (method !== "GET" && method !== "HEAD") {
-            return toWebResponse(methodNotAllowed(req.method), method);
-          }
-          await ensureStickerManifest(env, request);
-          const [, pack, file] = chatPackMatch;
-          if (!isOpenStickerPackFile(pack, file)) return toWebResponse(notFound(), method);
-          const asset = await fetchStaticAsset(env, request, `/chat-packs/${pack}/${file}`, true);
-          return asset ?? toWebResponse(notFound(), method);
-        }
         if (cleanApi === "/api/chat/ref/media") {
           if (method !== "POST") {
             return toWebResponse(methodNotAllowed(req.method), method);
@@ -564,7 +635,12 @@ export default {
         }
 
         if (pathname.startsWith("/admin/assets/")) {
-          const assetRes = await fetchStaticAsset(env, request, pathname, true);
+          const assetRes = await fetchStaticAsset(
+            env,
+            request,
+            pathname,
+            staticCacheControl(pathname),
+          );
           if (!assetRes) {
             return toWebResponse(textResponse("Not found", 404), method);
           }
@@ -572,33 +648,6 @@ export default {
         }
 
         return serveWorkerHtml(env, request, req, "/admin/index.html", 200);
-      }
-
-      // 4. Public static & SPA routing
-      if (method !== "GET" && method !== "HEAD") {
-        return toWebResponse(methodNotAllowed(req.method), method);
-      }
-
-      if (pathname !== "/" && pathname.toLowerCase() !== "/index.html" && !pathname.endsWith("/")) {
-        const staticRes = await fetchStaticAsset(
-          env,
-          request,
-          pathname,
-          pathname.startsWith("/assets/"),
-        );
-        if (staticRes) return staticRes;
-      }
-
-      if (pathname === "/news" || pathname === "/news/") {
-        return toWebResponse(redirect(`/blog/${search}`, {}, 301), method);
-      }
-
-      if (isKnownSlashlessPublicRoute(pathname)) {
-        return toWebResponse(redirect(`${pathname}/${search}`, {}, 301), method);
-      }
-
-      if (isKnownWithSlashPublicRoute(pathname)) {
-        return serveWorkerHtml(env, request, req, "/index.html", 200);
       }
 
       return serveWorkerHtml(env, request, req, "/index.html", 404);

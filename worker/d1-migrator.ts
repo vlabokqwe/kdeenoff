@@ -136,7 +136,18 @@ export function splitSqlStatements(sql: string): string[] {
   return statements;
 }
 
+const BATCH_CHUNK_SIZE = 80;
+
 let migrationPromise: Promise<void> | null = null;
+
+async function flushD1Batch(d1: CfD1Database, batch: string[]): Promise<void> {
+  if (batch.length === 0) return;
+  for (let i = 0; i < batch.length; i += BATCH_CHUNK_SIZE) {
+    const chunk = batch.slice(i, i + BATCH_CHUNK_SIZE);
+    await d1.batch(chunk.map((sql) => d1.prepare(sql)));
+  }
+  batch.length = 0;
+}
 
 async function runPendingD1Migrations(d1: CfD1Database): Promise<void> {
   await d1.prepare(D1_MIGRATIONS_TABLE_SQL).run();
@@ -146,21 +157,43 @@ async function runPendingD1Migrations(d1: CfD1Database): Promise<void> {
   for (const migration of MIGRATIONS) {
     if (applied.has(migration.name)) continue;
     const statements = splitSqlStatements(migration.sql);
+    const pendingBatch: string[] = [];
+
     for (const stmtSql of statements) {
-      try {
-        await d1.prepare(stmtSql).run();
-      } catch (err) {
-        const msg = String((err as Error)?.message || err).toLowerCase();
-        const upper = stmtSql.trimStart().toUpperCase();
-        if (upper.startsWith("ALTER TABLE") && msg.includes("duplicate column name")) {
-          continue;
+      if (/^ALTER\s+TABLE\b/i.test(stmtSql.trimStart())) {
+        try {
+          await flushD1Batch(d1, pendingBatch);
+        } catch (err) {
+          throw new Error(`D1 migration ${migration.name} failed: ${(err as Error)?.message || err}`);
         }
-        if (upper.startsWith("ALTER TABLE") && msg.includes("no such column")) {
-          continue;
+        try {
+          await d1.prepare(stmtSql).run();
+        } catch (err) {
+          const msg = String((err as Error)?.message || err).toLowerCase();
+          if (msg.includes("duplicate column name") || msg.includes("no such column")) {
+            continue;
+          }
+          throw new Error(`D1 migration ${migration.name} failed: ${(err as Error)?.message || err}`);
         }
-        throw new Error(`D1 migration ${migration.name} failed: ${(err as Error)?.message || err}`);
+        continue;
+      }
+
+      pendingBatch.push(stmtSql);
+      if (pendingBatch.length >= BATCH_CHUNK_SIZE) {
+        try {
+          await flushD1Batch(d1, pendingBatch);
+        } catch (err) {
+          throw new Error(`D1 migration ${migration.name} failed: ${(err as Error)?.message || err}`);
+        }
       }
     }
+
+    try {
+      await flushD1Batch(d1, pendingBatch);
+    } catch (err) {
+      throw new Error(`D1 migration ${migration.name} failed: ${(err as Error)?.message || err}`);
+    }
+
     await d1.prepare("INSERT OR IGNORE INTO d1_migrations (name) VALUES (?)").bind(migration.name).run();
     console.log(`[D1Migrator] applied migration ${migration.name}`);
   }

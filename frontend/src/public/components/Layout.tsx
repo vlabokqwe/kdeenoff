@@ -1181,6 +1181,57 @@ export function Layout() {
     if (!canOpenAdmin && adminOpen) closeAdmin();
   }, [canOpenAdmin, adminOpen, closeAdmin]);
 
+  // Self-heal transient failures on same-origin static icons/images and sticker packs
+  useEffect(() => {
+    const timers = new Set<number>();
+    const retryDelays = [800, 2000] as const;
+
+    const onMediaError = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLImageElement)) return;
+      const rawSrc = target.getAttribute("src") || "";
+      if (!rawSrc.startsWith("/img/") && !rawSrc.startsWith("/api/chat/ref/pack/")) return;
+
+      let parsedRaw: URL | null = null;
+      try {
+        parsedRaw = new URL(rawSrc, window.location.origin);
+      } catch {
+        parsedRaw = null;
+      }
+      const isRetrySrc = Boolean(parsedRaw?.searchParams.has("__img_retry"));
+      const attempt = isRetrySrc ? Number(target.dataset.imgRetry || "0") : 0;
+      if (!Number.isFinite(attempt) || attempt >= retryDelays.length) return;
+      const nextAttempt = attempt + 1;
+      target.dataset.imgRetry = String(nextAttempt);
+
+      const baseSrc = isRetrySrc && target.dataset.imgBaseSrc ? target.dataset.imgBaseSrc : rawSrc;
+      target.dataset.imgBaseSrc = baseSrc;
+
+      const timer = window.setTimeout(() => {
+        timers.delete(timer);
+        if (!target.isConnected) return;
+        try {
+          const parsed = new URL(baseSrc, window.location.origin);
+          parsed.searchParams.set("__img_retry", String(nextAttempt));
+          target.src = `${parsed.pathname}${parsed.search}`;
+        } catch {
+          const sep = baseSrc.includes("?") ? "&" : "?";
+          target.src = `${baseSrc}${sep}__img_retry=${nextAttempt}`;
+        }
+      }, retryDelays[attempt]);
+      timers.add(timer);
+    };
+
+    window.addEventListener("error", onMediaError, true);
+    return () => {
+      window.removeEventListener("error", onMediaError, true);
+      for (const timer of timers) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
   // Click outside & Escape for account menu
   useEffect(() => {
     if (!accountMenuOpen) return;

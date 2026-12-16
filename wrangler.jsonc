@@ -23,7 +23,15 @@
     "binding": "ASSETS",
     "html_handling": "none",
     "not_found_handling": "none",
-    "run_worker_first": true
+    "run_worker_first": [
+      "/*",
+      "!/assets/*",
+      "!/img/*",
+      "!/fonts/*",
+      "!/css/*",
+      "!/favicon.ico",
+      "!/favicon.png"
+    ]
   },
   "vars": {
     "NODE_ENV": "production",

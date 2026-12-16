@@ -64,6 +64,34 @@ for (const f of blobcatFiles) cpSync(join(blobcatDir, f), resolve(packsOut, "blo
 for (const f of fluentFiles) cpSync(join(fluentDir, f), resolve(packsOut, "fluent-3d", f));
 writeFileSync(resolve(packsOut, "manifest.json"), JSON.stringify({ blobcatFiles, fluentFiles, emojilib }));
 
+const headersFile = [
+  "/assets/*",
+  "  Cache-Control: public, max-age=31536000, immutable",
+  "  X-Content-Type-Options: nosniff",
+  "",
+  "/fonts/*",
+  "  Cache-Control: public, max-age=604800, immutable",
+  "  X-Content-Type-Options: nosniff",
+  "",
+  "/img/*",
+  "  Cache-Control: public, max-age=3600, stale-while-revalidate=86400",
+  "  X-Content-Type-Options: nosniff",
+  "",
+  "/favicon.ico",
+  "  Cache-Control: public, max-age=3600, stale-while-revalidate=86400",
+  "  X-Content-Type-Options: nosniff",
+  "",
+  "/favicon.png",
+  "  Cache-Control: public, max-age=3600, stale-while-revalidate=86400",
+  "  X-Content-Type-Options: nosniff",
+  "",
+  "/css/*",
+  "  Cache-Control: public, max-age=0, must-revalidate",
+  "  X-Content-Type-Options: nosniff",
+  "",
+].join("\n");
+writeFileSync(resolve(outDir, "_headers"), headersFile);
+
 console.log(
   `[cf-dist] Assembled Cloudflare static assets into dist/ (+${blobcatFiles.length + fluentFiles.length} chat pack files)`,
 );

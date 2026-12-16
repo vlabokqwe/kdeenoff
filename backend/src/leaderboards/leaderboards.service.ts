@@ -59,6 +59,29 @@ function resolveAvatarUrl(player: Row, board: Row): string {
   return buildLeaderboardAvatarUrl(opaqueSeed, style === "partner" ? "kdeenoff" : style);
 }
 
+export function buildLeaderboardAvatarHttpResult(seed: string, presetRaw?: string): HttpResult {
+  const raw = String(presetRaw || "").trim().toLowerCase();
+  const preset =
+    raw === "neutral"
+      ? "neutral"
+      : raw === "gold" || raw === "luxe"
+        ? "luxe"
+        : raw === "camo"
+          ? "camo"
+          : "default";
+  const svg = renderLeaderboardAvatarSvg(seed, { preset });
+  return {
+    status: 200,
+    headers: [
+      ["content-type", "image/svg+xml; charset=utf-8"],
+      ["cache-control", "public, max-age=86400"],
+      ["x-content-type-options", "nosniff"],
+      ["content-security-policy", "default-src 'none'"],
+    ],
+    body: svg,
+  };
+}
+
 @Injectable()
 export class LeaderboardsService {
   constructor(private readonly db: DatabaseService) { }
@@ -81,26 +104,7 @@ export class LeaderboardsService {
   }
 
   handleGetAvatar(seed: string, presetRaw?: string): HttpResult {
-    const raw = String(presetRaw || "").trim().toLowerCase();
-    const preset =
-      raw === "neutral"
-        ? "neutral"
-        : raw === "gold" || raw === "luxe"
-          ? "luxe"
-          : raw === "camo"
-            ? "camo"
-            : "default";
-    const svg = renderLeaderboardAvatarSvg(seed, { preset });
-    return {
-      status: 200,
-      headers: [
-        ["content-type", "image/svg+xml; charset=utf-8"],
-        ["cache-control", "public, max-age=86400"],
-        ["x-content-type-options", "nosniff"],
-        ["content-security-policy", "default-src 'none'"],
-      ],
-      body: svg,
-    };
+    return buildLeaderboardAvatarHttpResult(seed, presetRaw);
   }
 
   async handleListBoards(): Promise<HttpResult> {

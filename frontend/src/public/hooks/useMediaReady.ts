@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 export interface ImgReadyState {
-  ref: React.RefObject<HTMLImageElement | null>;
+  ref: (node: HTMLImageElement | null) => void;
   ready: boolean;
   onLoad: () => void;
   onError: () => void;
@@ -9,18 +9,25 @@ export interface ImgReadyState {
 
 /**
  * Tracks whether an <img> has finished loading (or failed), checking `.complete`
- * synchronously before paint so cached images never flash a skeleton.
+ * synchronously on attach and before paint so cached images never flash a skeleton.
  */
 export function useImgReady(src: string | undefined): ImgReadyState {
-  const ref = useRef<HTMLImageElement | null>(null);
+  const elRef = useRef<HTMLImageElement | null>(null);
   const [ready, setReady] = useState<boolean>(!src);
+
+  const setRef = useCallback((node: HTMLImageElement | null) => {
+    elRef.current = node;
+    if (node && node.complete) {
+      setReady(true);
+    }
+  }, []);
 
   useLayoutEffect(() => {
     if (!src) {
       setReady(true);
       return;
     }
-    const el = ref.current;
+    const el = elRef.current;
     if (el && el.complete) {
       setReady(true);
       return;
@@ -33,7 +40,7 @@ export function useImgReady(src: string | undefined): ImgReadyState {
   }, []);
 
   return {
-    ref,
+    ref: setRef,
     ready,
     onLoad: markReady,
     onError: markReady,

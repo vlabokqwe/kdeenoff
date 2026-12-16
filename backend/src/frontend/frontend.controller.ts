@@ -84,15 +84,29 @@ function resolveSafeFile(rootDir: string, relUrlPath: string): string | null {
   }
 }
 
-function serveStaticFile(res: Response, filePath: string, immutable: boolean): void {
+function staticCacheControl(pathname: string): string {
+  if (pathname.startsWith("/assets/") || pathname.startsWith("/admin/assets/")) {
+    return "public, max-age=31536000, immutable";
+  }
+  if (pathname.startsWith("/fonts/")) {
+    return "public, max-age=604800, immutable";
+  }
+  if (
+    pathname.startsWith("/img/") ||
+    pathname === "/favicon.ico" ||
+    pathname === "/favicon.png"
+  ) {
+    return "public, max-age=3600, stale-while-revalidate=86400";
+  }
+  return "public, max-age=0, must-revalidate";
+}
+
+function serveStaticFile(res: Response, filePath: string, cacheControl: string): void {
   res.status(200);
   res.setHeader("x-content-type-options", "nosniff");
-  res.setHeader(
-    "cache-control",
-    immutable ? "public, max-age=31536000, immutable" : "public, max-age=0, must-revalidate",
-  );
+  res.setHeader("cache-control", cacheControl);
   res.sendFile(filePath, { dotfiles: "deny", etag: true, lastModified: true }, (err) => {
-    if (err && !res.headersSent) {
+    if (err && !res.headersSent && !res.writableEnded) {
       send(res, textResponse("Not found", 404));
     }
   });
@@ -197,7 +211,7 @@ export class FrontendController {
           send(res, textResponse("Not found", 404));
           return;
         }
-        serveStaticFile(res, assetPath, true);
+        serveStaticFile(res, assetPath, staticCacheControl(pathname));
         return;
       }
 
@@ -219,7 +233,7 @@ export class FrontendController {
     if (pathname !== "/" && pathname.toLowerCase() !== "/index.html") {
       const staticFile = resolveSafeFile(publicDir, pathname);
       if (staticFile) {
-        serveStaticFile(res, staticFile, pathname.startsWith("/assets/"));
+        serveStaticFile(res, staticFile, staticCacheControl(pathname));
         return;
       }
     }
