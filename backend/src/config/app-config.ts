@@ -53,6 +53,8 @@ export class AppConfig {
   readonly STREAMER_KICK_USERS: string;
   readonly GIPHY_API_KEY: string;
   readonly KLIPY_API_KEY: string;
+  readonly VENICE_API_KEY: string;
+  readonly VENICE_ADMIN_API_KEY: string;
 
   constructor(env: Record<string, unknown> = {}, paths?: AppPaths) {
     const port = Number(env.PORT);
@@ -79,5 +81,7 @@ export class AppConfig {
     this.STREAMER_KICK_USERS = str(env.STREAMER_KICK_USERS);
     this.GIPHY_API_KEY = str(env.GIPHY_API_KEY);
     this.KLIPY_API_KEY = str(env.KLIPY_API_KEY);
+    this.VENICE_API_KEY = str(env.VENICE_API_KEY);
+    this.VENICE_ADMIN_API_KEY = str(env.VENICE_ADMIN_API_KEY);
   }
 }

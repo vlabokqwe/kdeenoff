@@ -257,6 +257,8 @@ export interface AdminChatMessage {
   id: number;
   person_id: string | null;
   is_simulated: number;
+  ai_source?: string;
+  ai_model?: string;
   author_name: string;
   author_avatar: string;
   author_color: string;
@@ -274,6 +276,29 @@ export interface AdminChatMessage {
 
 export type AdminChatCatalogItem = RefChatCatalogItem;
 
+export type PersonaShift = "any" | "day" | "night";
+
+export interface PersonaStyleRules {
+  lowercaseRate: number;
+  capsRate: number;
+  emojiRate: number;
+  emojiPool: string[];
+  tics: string[];
+  favSlots: string[];
+  allowEmotes: boolean;
+  shift: PersonaShift;
+}
+
+export interface AiArchetypeTemplate {
+  key: string;
+  label: string;
+  description: string;
+  defaultSpice: number;
+  defaultWeight: number;
+  defaultBio: string;
+  defaultStyle: PersonaStyleRules;
+}
+
 export interface AdminChatPersona {
   id: number;
   name: string;
@@ -281,7 +306,187 @@ export interface AdminChatPersona {
   raw_avatar_url?: string;
   color: string;
   badge: string;
+  ai_enabled?: boolean;
+  archetype?: string;
+  bio_prompt?: string;
+  style?: PersonaStyleRules;
+  spice_level?: number;
+  activity_weight?: number;
+  last_ai_post_at?: number;
   created_at: number;
+}
+
+export type AiDirectorMode = "off" | "ambient" | "interactive";
+export type AiApprovalMode = "auto" | "approval";
+export type AiDirectorMood = "chill" | "pre_stream" | "live_slots" | "max_win" | "copium";
+export type KickOverrideMode = "auto" | "live" | "offline";
+
+export interface AdminAiDirectorSettings {
+  mode: AiDirectorMode;
+  approvalMode: AiApprovalMode;
+  hasVeniceApiKey: boolean;
+  envVeniceKeyDetected: boolean;
+  hasVeniceAdminKey: boolean;
+  envVeniceAdminKeyDetected: boolean;
+  adminKeyConfigured: boolean;
+  apiKeyConfigured: boolean;
+  autoProvision: boolean;
+  rotateDays: number;
+  revokeOldOnRotate: boolean;
+  keyLimitUsd: number;
+  keyLimitDiem: number;
+  managedKeyId: string;
+  managedKeyLast6: string;
+  managedKeyCreatedAt: number;
+  managedKeyExpiresAt: number;
+  model: string;
+  mood: AiDirectorMood;
+  spiceLevel: 1 | 2 | 3;
+  kickAutoScale: boolean;
+  kickOverride: KickOverrideMode;
+  minIntervalSec: number;
+  maxIntervalSec: number;
+  replyChancePct: number;
+  emoteChancePct: number;
+  maxCallsPerHour: number;
+  maxMsgsPerDay: number;
+  topicNote: string;
+  topicExpiresAt: number;
+  nextSceneAt: number;
+}
+
+export interface AdminAiRuntimeStatus {
+  kick: {
+    state: "live" | "offline" | "unknown";
+    source: "override" | "kick_api" | "fallback";
+    channel: string;
+    title: string;
+    category: string;
+    viewers: number;
+    checkedAt: number;
+  };
+  budget: {
+    callsLastHour: number;
+    msgsLast24h: number;
+    errorsLast24h: number;
+    tokensLast24h: number;
+  };
+  activePersonas: number;
+  now: number;
+}
+
+export interface AdminAiQueueItem {
+  id: number;
+  wave_id: string;
+  status: "draft" | "scheduled" | "sent" | "cancelled";
+  action_kind: "message" | "reaction";
+  source: string;
+  persona_id: number | null;
+  author_name: string;
+  author_avatar: string;
+  author_color: string;
+  author_badge: string;
+  content: string;
+  media_url: string;
+  media_kind: string;
+  media_alt: string;
+  reply_to_msg_id: number | null;
+  reply_to_queue_idx: number | null;
+  target_msg_id: number | null;
+  reaction_key: string;
+  ai_model: string;
+  deliver_at: number;
+  sent_msg_id: number | null;
+  created_at: number;
+}
+
+export interface AdminAiLogItem {
+  id: number;
+  kind: string;
+  model: string;
+  status: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  messages_generated: number;
+  summary: string;
+  error_text: string;
+  created_at: number;
+}
+
+export interface AdminAiSnapshot {
+  settings: AdminAiDirectorSettings;
+  runtime: AdminAiRuntimeStatus;
+  queue: AdminAiQueueItem[];
+  logs: AdminAiLogItem[];
+  archetypes: AiArchetypeTemplate[];
+}
+
+export interface VeniceModelOption {
+  id: string;
+  name: string;
+  type: string;
+  uncensored: boolean;
+  traits: string[];
+  contextTokens: number | null;
+}
+
+export interface VeniceAccountOverview {
+  accessPermitted: boolean;
+  apiTier: string;
+  balances: {
+    usd: number | null;
+    diem: number | null;
+    bundledCredits: number | null;
+  };
+  keyExpiration: string;
+  nextEpochBegins: string;
+}
+
+export interface VeniceRemoteKeyItem {
+  id: string;
+  description: string;
+  apiKeyType: string;
+  lastSixChars: string;
+  createdAt: string;
+  expiresAt: string;
+  consumptionLimits: {
+    usd: number | null;
+    diem: number | null;
+  };
+  isManagedActive: boolean;
+}
+
+export interface AiPreviewAction {
+  idx: number;
+  action_kind: "message" | "reaction";
+  persona_id: number | null;
+  author_name: string;
+  author_avatar: string;
+  author_color: string;
+  author_badge: string;
+  content: string;
+  media_url: string;
+  media_kind: string;
+  media_alt: string;
+  reply_to_msg_id: number | null;
+  reply_to_queue_idx: number | null;
+  target_msg_id: number | null;
+  reaction_key: string;
+  delay_sec: number;
+}
+
+export interface AiCopilotSuggestion {
+  persona_id: number | null;
+  author_name: string;
+  author_avatar: string;
+  author_color: string;
+  author_badge: string;
+  content: string;
+  emote_key?: string;
+  media_url?: string;
+  media_kind?: string;
+  media_alt?: string;
+  ai_model: string;
 }
 
 export interface AdminChatSettings {

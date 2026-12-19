@@ -1,7 +1,8 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { Cron } from "@nestjs/schedule";
+import { Cron, Interval } from "@nestjs/schedule";
 import { PartnerSyncService } from "../partner-sync/partner-sync.service";
 import { RafflesService } from "../raffles/raffles.service";
+import { RefChatAiService } from "../ref-chat/ref-chat-ai.service";
 import { WagerGrowthService } from "../wager-growth/wager-growth.service";
 
 @Injectable()
@@ -12,7 +13,17 @@ export class CronService {
     private readonly wagerGrowth: WagerGrowthService,
     private readonly raffles: RafflesService,
     private readonly partnerSync: PartnerSyncService,
+    private readonly refChatAi: RefChatAiService,
   ) {}
+
+  @Interval(12_000)
+  async handleRefChatAiTick(): Promise<void> {
+    try {
+      await this.refChatAi.runScheduledTick();
+    } catch (err) {
+      this.logger.error(`ref chat AI tick failed: ${(err as Error)?.message || err}`);
+    }
+  }
 
   @Cron("*/5 * * * *")
   async handlePartnerSync(): Promise<void> {

@@ -47,6 +47,8 @@ import {
   translateMediaQuery,
 } from "./ref-chat-catalog";
 import { queryOpenStickers, readOpenStickerPackAsset } from "./ref-chat-open-stickers";
+import { RefChatAiService, type AiPreviewAction } from "./ref-chat-ai.service";
+import { parsePersonaStyle, serializePersonaStyle } from "./ref-chat-ai-catalog";
 
 export type EligibilityReason =
   | "eligible"
@@ -308,6 +310,8 @@ function mapMessageRow(row: Row, reactions: ReactionPayload[], includeAdmin: boo
     ...base,
     person_id: row.person_id ? String(row.person_id) : null,
     is_simulated: Number(row.is_simulated) ? 1 : 0,
+    ai_source: String(row.ai_source || ""),
+    ai_model: String(row.ai_model || ""),
   };
 }
 
@@ -355,6 +359,7 @@ export class RefChatService {
     private readonly session: SessionService,
     private readonly access: AccessService,
     private readonly audit: AuditService,
+    private readonly ai: RefChatAiService,
   ) {}
 
   private resolvePersonChatName(person: {
@@ -833,6 +838,14 @@ export class RefChatService {
   }
 
   private async maybeRunAutoSim(settings: RefChatSettings): Promise<void> {
+    try {
+      await this.ai.flushDueQueue();
+    } catch {
+      /* never fail chat reads on queue delivery */
+    }
+    const aiSettings = await this.ai.loadAiSettings();
+    if (aiSettings.mode !== "off") return;
+
     if (!settings.autoSimEnabled) return;
     const now = Date.now();
     const latest = await this.db.first<{ created_at: number; author_name: string }>(
@@ -1666,6 +1679,21 @@ export class RefChatService {
       false,
     );
 
+    if (message) {
+      void this.ai
+        .onRealUserMessage({
+          id: message.id,
+          author_name: message.author_name,
+          content: message.content,
+          media_alt: message.media_alt,
+          mentions: message.mentions,
+          reply: message.reply,
+        })
+        .catch(() => {
+          /* reactive AI failures must never break real user posting */
+        });
+    }
+
     return jsonResponse({
       ok: true,
       message,
@@ -1913,7 +1941,7 @@ export class RefChatService {
       }
       const loaded = await this.session.loadPerson(req);
       const viewerPersonId = loaded.person?.id ?? null;
-      const [msgRowsDesc, personaRows, lbRows, catalogRows, settings] = await Promise.all([
+      const [msgRowsDesc, personaRows, lbRows, catalogRows, settings, aiSnapshot] = await Promise.all([
         this.db.all<Row>(
           `${MESSAGE_WITH_REPLY_SELECT}
            ORDER BY m.created_at DESC, m.id DESC
@@ -1939,6 +1967,7 @@ export class RefChatService {
             )
           : Promise.resolve([] as Row[]),
         this.loadChatSettings(),
+        perms.canStudio ? this.ai.getAdminSnapshot() : Promise.resolve(null),
       ]);
 
       const messages = await this.hydrateMessages(
@@ -1965,6 +1994,7 @@ export class RefChatService {
           hasGifApiKey: Boolean(settings.gifApiKey),
           envGifProvider: this.getEnvGifProvider(),
         },
+        ...(aiSnapshot ? { ai: aiSnapshot } : {}),
       });
     }
 
@@ -2088,6 +2118,10 @@ export class RefChatService {
       const mentions = extractMentions(content, knownNames, replyFields.extraMention);
       const mentionsJson = JSON.stringify(mentions);
 
+      const aiSource =
+        asTrimmed(body.ai_source) === "venice_copilot" ? "venice_copilot" : "manual_studio";
+      const aiModel = asTrimmed(body.ai_model).slice(0, 80);
+
       let insertedId = 0;
       if (pinned) {
         const batchRes = await this.db.batch([
@@ -2097,8 +2131,8 @@ export class RefChatService {
                person_id, is_simulated, author_name, author_avatar,
                author_color, author_badge, content, pinned, created_at,
                reply_to_id, reply_author_name, reply_author_avatar, reply_author_color, reply_preview,
-               media_url, media_kind, media_alt, mentions_json
-             ) VALUES (NULL, 1, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               media_url, media_kind, media_alt, mentions_json, ai_source, ai_model
+             ) VALUES (NULL, 1, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             authorName,
             authorAvatar,
             authorColor,
@@ -2114,6 +2148,8 @@ export class RefChatService {
             mediaKind,
             mediaAlt,
             mentionsJson,
+            aiSource,
+            aiModel,
           ),
         ]);
         insertedId = Number(batchRes[1]?.lastRowId) || 0;
@@ -2123,8 +2159,8 @@ export class RefChatService {
              person_id, is_simulated, author_name, author_avatar,
              author_color, author_badge, content, pinned, created_at,
              reply_to_id, reply_author_name, reply_author_avatar, reply_author_color, reply_preview,
-             media_url, media_kind, media_alt, mentions_json
-           ) VALUES (NULL, 1, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             media_url, media_kind, media_alt, mentions_json, ai_source, ai_model
+           ) VALUES (NULL, 1, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           authorName,
           authorAvatar,
           authorColor,
@@ -2140,6 +2176,8 @@ export class RefChatService {
           mediaKind,
           mediaAlt,
           mentionsJson,
+          aiSource,
+          aiModel,
         );
         insertedId = Number(res.lastRowId) || 0;
       }
@@ -2269,23 +2307,117 @@ export class RefChatService {
       const avatarUrl = cleanAvatar(body.avatar_url);
       const color = cleanColor(body.color);
       const badge = cleanBadge(body.badge);
+      const isStreamer = name.toLowerCase() === "kdeenoff" || badge.toUpperCase() === "STREAMER";
+      const aiEnabled = body.ai_enabled !== undefined ? (asBool(body.ai_enabled) ? 1 : 0) : isStreamer ? 0 : 1;
+      const archetype = asTrimmed(body.archetype).slice(0, 32) || (isStreamer ? "streamer" : "regular");
+      const bioPrompt = asTrimmed(body.bio_prompt).slice(0, 400);
+      const styleJson = serializePersonaStyle(body.style);
+      const spiceRaw = asInt(body.spice_level) ?? 2;
+      const spiceLevel = Math.max(1, Math.min(3, spiceRaw));
+      const weightRaw = Number(body.activity_weight);
+      const activityWeight = Number.isFinite(weightRaw) ? Math.max(0, Math.min(10, weightRaw)) : isStreamer ? 0 : 1.0;
       const now = Date.now();
 
       const res = await this.db.run(
-        `INSERT INTO ref_chat_personas (name, avatar_url, color, badge, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO ref_chat_personas (
+           name, avatar_url, color, badge, created_at,
+           ai_enabled, archetype, bio_prompt, style_json, spice_level, activity_weight, last_ai_post_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
         name,
         avatarUrl,
         color,
         badge,
         now,
+        aiEnabled,
+        archetype,
+        bioPrompt,
+        styleJson,
+        spiceLevel,
+        activityWeight,
       );
       const row = await this.db.first<Row>(
         `SELECT * FROM ref_chat_personas WHERE id = ?`,
         Number(res.lastRowId),
       );
-      await this.audit.audit(actor, "chat.persona_create", name, {});
+      await this.audit.audit(actor, "chat.persona_create", name, { archetype, aiEnabled: Boolean(aiEnabled) });
       return jsonResponse({ ok: true, persona: row ? mapPersona(row) : null });
+    }
+
+    if (segs.length === 2 && segs[0] === "personas" && segs[1] === "bulk" && m === "POST") {
+      if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
+      const body = await readBody(req);
+      if (!body) return badRequest("Invalid payload");
+      const action = asTrimmed(body.action).toLowerCase();
+      if (action === "enable_regulars") {
+        const res = await this.db.run(
+          `UPDATE ref_chat_personas
+           SET ai_enabled = 1
+           WHERE LOWER(name) != 'kdeenoff' AND UPPER(badge) != 'STREAMER'`,
+        );
+        await this.audit.audit(actor, "chat.persona_bulk", action, { updated: res.changes });
+        return jsonResponse({ ok: true, updated: res.changes });
+      }
+      if (action === "disable_all") {
+        const res = await this.db.run(`UPDATE ref_chat_personas SET ai_enabled = 0`);
+        await this.audit.audit(actor, "chat.persona_bulk", action, { updated: res.changes });
+        return jsonResponse({ ok: true, updated: res.changes });
+      }
+      return badRequest("Invalid bulk action");
+    }
+
+    if (segs.length === 2 && segs[0] === "personas" && m === "PATCH") {
+      if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
+      const id = parsePositiveId(segs[1]);
+      if (!id) return notFound("Persona not found");
+      const current = await this.db.first<Row>(`SELECT * FROM ref_chat_personas WHERE id = ?`, id);
+      if (!current) return notFound("Persona not found");
+      const body = await readBody(req);
+      if (!body) return badRequest("Invalid payload");
+
+      const name = body.name !== undefined ? asTrimmed(body.name).slice(0, 48) : String(current.name || "");
+      if (!name) return badRequest("Persona name is required");
+      const avatarUrl = body.avatar_url !== undefined ? cleanAvatar(body.avatar_url) : String(current.avatar_url || "");
+      const color = body.color !== undefined ? cleanColor(body.color) : cleanColor(current.color);
+      const badge = body.badge !== undefined ? cleanBadge(body.badge) : cleanBadge(current.badge);
+      const aiEnabled =
+        body.ai_enabled !== undefined
+          ? (asBool(body.ai_enabled) ? 1 : 0)
+          : Number(current.ai_enabled) === 1 ? 1 : 0;
+      const archetype =
+        body.archetype !== undefined ? asTrimmed(body.archetype).slice(0, 32) || "regular" : String(current.archetype || "regular");
+      const bioPrompt =
+        body.bio_prompt !== undefined ? asTrimmed(body.bio_prompt).slice(0, 400) : String(current.bio_prompt || "");
+      const styleJson =
+        body.style !== undefined
+          ? serializePersonaStyle(body.style)
+          : String(current.style_json || "{}");
+      const spiceRaw = body.spice_level !== undefined ? (asInt(body.spice_level) ?? 2) : Number(current.spice_level || 2);
+      const spiceLevel = Math.max(1, Math.min(3, Math.trunc(spiceRaw)));
+      const weightRaw =
+        body.activity_weight !== undefined ? Number(body.activity_weight) : Number(current.activity_weight ?? 1);
+      const activityWeight = Number.isFinite(weightRaw) ? Math.max(0, Math.min(10, weightRaw)) : 1.0;
+
+      await this.db.run(
+        `UPDATE ref_chat_personas
+         SET name = ?, avatar_url = ?, color = ?, badge = ?,
+             ai_enabled = ?, archetype = ?, bio_prompt = ?, style_json = ?,
+             spice_level = ?, activity_weight = ?
+         WHERE id = ?`,
+        name,
+        avatarUrl,
+        color,
+        badge,
+        aiEnabled,
+        archetype,
+        bioPrompt,
+        styleJson,
+        spiceLevel,
+        activityWeight,
+        id,
+      );
+      const updated = await this.db.first<Row>(`SELECT * FROM ref_chat_personas WHERE id = ?`, id);
+      await this.audit.audit(actor, "chat.persona_update", name, { id, aiEnabled: Boolean(aiEnabled), archetype });
+      return jsonResponse({ ok: true, persona: updated ? mapPersona(updated) : null });
     }
 
     if (segs.length === 2 && segs[0] === "personas" && m === "DELETE") {
@@ -2302,6 +2434,218 @@ export class RefChatService {
         name: String(current.name || ""),
       });
       return jsonResponse({ ok: true });
+    }
+
+    // ---- AI Director & Venice.ai Routes ----
+    if (segs[0] === "ai") {
+      if (!perms.canStudio) return forbidden("Requires Chat Studio permission");
+
+      if (segs.length === 1 && m === "GET") {
+        await this.ai.flushDueQueue().catch(() => {});
+        return jsonResponse({ ok: true, ai: await this.ai.getAdminSnapshot() });
+      }
+
+      if (segs.length === 2 && segs[1] === "settings" && (m === "PUT" || m === "POST")) {
+        const body = await readBody(req);
+        if (!body) return badRequest("Invalid payload");
+        await this.ai.saveAiSettings(body, actor);
+        return jsonResponse({ ok: true, ai: await this.ai.getAdminSnapshot() });
+      }
+
+      if (segs.length === 2 && segs[1] === "models" && m === "POST") {
+        const body = await readBody(req);
+        const overrideKey = body?.apiKey ? asTrimmed(body.apiKey) : undefined;
+        const result = await this.ai.fetchModels(overrideKey);
+        if (!result.ok) return badRequest(result.error);
+        return jsonResponse({
+          ok: true,
+          models: result.models,
+          defaultUncensored: result.defaultUncensored,
+        });
+      }
+
+      if (segs.length === 2 && segs[1] === "keys" && m === "GET") {
+        const result = await this.ai.inspectVeniceAccount();
+        if (!result.ok) return badRequest(result.error);
+        return jsonResponse(result);
+      }
+
+      if (segs.length === 3 && segs[1] === "keys" && segs[2] === "inspect" && m === "POST") {
+        const body = await readBody(req);
+        const overrideAdmin = body?.adminKey ? asTrimmed(body.adminKey) : undefined;
+        const result = await this.ai.inspectVeniceAccount(overrideAdmin);
+        if (!result.ok) return badRequest(result.error);
+        return jsonResponse(result);
+      }
+
+      if (segs.length === 3 && segs[1] === "keys" && segs[2] === "provision" && m === "POST") {
+        const body = await readBody(req);
+        const adminKey = body?.adminKey ? asTrimmed(body.adminKey) : undefined;
+        const saveAdminKey = asBool(body?.saveAdminKey) === true;
+        const result = await this.ai.manualProvisionKey({ adminKey, saveAdminKey }, actor);
+        if (!result.ok) return badRequest(result.error);
+        return jsonResponse({
+          ok: true,
+          key: {
+            id: result.id,
+            last6: result.last6,
+            expiresAt: result.expiresAt,
+          },
+          ai: await this.ai.getAdminSnapshot(),
+        });
+      }
+
+      if (segs.length === 3 && segs[1] === "keys" && m === "DELETE") {
+        const keyId = asTrimmed(segs[2]);
+        const result = await this.ai.revokeRemoteVeniceKey(keyId, actor);
+        if (!result.ok) return badRequest(result.error);
+        return jsonResponse({ ok: true, ai: await this.ai.getAdminSnapshot() });
+      }
+
+      if (segs.length === 2 && segs[1] === "trigger" && m === "POST") {
+        const body = await readBody(req);
+        if (!body) return badRequest("Invalid payload");
+        const kind = asTrimmed(body.kind).toLowerCase() || "scene";
+
+        if (kind === "reaction_wave") {
+          const msgId = parsePositiveId(body.messageId);
+          if (!msgId) return badRequest("Valid messageId is required");
+          const result = await this.ai.triggerReactionWave(msgId, asInt(body.count) ?? 3);
+          if (!result.ok) return badRequest(result.error);
+          return jsonResponse({
+            ok: true,
+            reactions: result.reactions,
+            queued: result.queued,
+            ai: await this.ai.getAdminSnapshot(),
+          });
+        }
+
+        if (kind === "publish_preview") {
+          const rawActions = Array.isArray(body.actions) ? (body.actions as AiPreviewAction[]) : [];
+          if (rawActions.length === 0) return badRequest("No preview actions provided");
+          const queued = await this.ai.publishPreviewWave(
+            rawActions,
+            asTrimmed(body.model).slice(0, 100),
+            actor,
+          );
+          return jsonResponse({
+            ok: true,
+            queued,
+            ai: await this.ai.getAdminSnapshot(),
+          });
+        }
+
+        const focus =
+          kind === "hype_raffle"
+            ? "raffle"
+            : kind === "hype_leaderboard"
+              ? "leaderboard"
+              : "ambient";
+        const previewOnly = asBool(body.previewOnly) === true;
+        const forcePublish = asBool(body.forcePublish) === true;
+        const directorPrompt = asTrimmed(body.prompt).slice(0, 260);
+        const result = await this.ai.generateSceneWave({
+          focus,
+          directorPrompt,
+          previewOnly,
+          forcePublish,
+          bypassBudget: true,
+        });
+        if (!result.ok) return badRequest(result.error);
+        return jsonResponse({
+          ok: true,
+          waveId: result.waveId,
+          status: result.status,
+          model: result.model,
+          actions: result.actions,
+          queued: result.queued,
+          ai: await this.ai.getAdminSnapshot(),
+        });
+      }
+
+      if (segs.length === 2 && segs[1] === "copilot" && m === "POST") {
+        const body = await readBody(req);
+        if (!body) return badRequest("Invalid payload");
+        const mode = asTrimmed(body.mode).toLowerCase();
+        if (mode === "suggest_replies") {
+          const msgId = parsePositiveId(body.messageId);
+          if (!msgId) return badRequest("Valid messageId is required");
+          const res = await this.ai.generateCopilotReplies(msgId);
+          if (!res.ok) return badRequest(res.error);
+          return jsonResponse({ ok: true, suggestions: res.suggestions, model: res.model });
+        }
+        if (mode === "rewrite") {
+          const res = await this.ai.rewriteDraftAsPersona({
+            authorName: asTrimmed(body.author_name).slice(0, 48),
+            draft: asTrimmed(body.draft).slice(0, 280),
+            badge: asTrimmed(body.author_badge).slice(0, 16),
+          });
+          if (!res.ok) return badRequest(res.error);
+          return jsonResponse({ ok: true, variants: res.variants, model: res.model });
+        }
+        return badRequest("Invalid copilot mode");
+      }
+
+      if (segs.length === 2 && segs[1] === "sync-personas" && m === "POST") {
+        const stats = await this.ai.syncSeededPersonas(actor);
+        const personaRows = await this.db.all<Row>(`SELECT * FROM ref_chat_personas ORDER BY id ASC`);
+        return jsonResponse({
+          ok: true,
+          ...stats,
+          personas: personaRows.map(mapPersona),
+          ai: await this.ai.getAdminSnapshot(),
+        });
+      }
+
+      if (segs.length === 2 && segs[1] === "generate-persona" && m === "POST") {
+        const body = await readBody(req);
+        const hint = asTrimmed(body?.hint).slice(0, 200);
+        const res = await this.ai.generateNewPersona(hint, actor);
+        if (!res.ok) return badRequest(res.error);
+        return jsonResponse({
+          ok: true,
+          persona: mapPersona(res.persona),
+          model: res.model,
+          ai: await this.ai.getAdminSnapshot(),
+        });
+      }
+
+      if (segs.length === 3 && segs[1] === "queue" && segs[2] === "clear" && m === "POST") {
+        const body = await readBody(req);
+        const pause = asBool(body?.pause) === true;
+        const result = await this.ai.clearQueue(pause, actor);
+        return jsonResponse({ ok: true, ...result, ai: await this.ai.getAdminSnapshot() });
+      }
+
+      if (segs.length === 3 && segs[1] === "queue" && segs[2] === "approve" && m === "POST") {
+        const body = await readBody(req);
+        const waveId = asTrimmed(body?.waveId).slice(0, 64);
+        if (!waveId) return badRequest("waveId is required");
+        const result = await this.ai.approveWave(waveId, actor);
+        if (!result.ok) return notFound("Draft wave not found");
+        await this.ai.flushDueQueue().catch(() => {});
+        return jsonResponse({ ok: true, count: result.count, ai: await this.ai.getAdminSnapshot() });
+      }
+
+      if (segs.length === 3 && segs[1] === "queue") {
+        const qId = parsePositiveId(segs[2]);
+        if (!qId) return notFound("Queue item not found");
+        if (m === "PATCH") {
+          const body = await readBody(req);
+          if (!body) return badRequest("Invalid payload");
+          const item = await this.ai.updateQueueItem(qId, asTrimmed(body.content), actor);
+          if (!item) return notFound("Queue item not found");
+          return jsonResponse({ ok: true, item, ai: await this.ai.getAdminSnapshot() });
+        }
+        if (m === "DELETE") {
+          const wholeWave = searchParams(req).get("wave") === "1";
+          const result = await this.ai.deleteQueueItemOrWave(qId, wholeWave, actor);
+          return jsonResponse({ ok: true, ...result, ai: await this.ai.getAdminSnapshot() });
+        }
+        return methodNotAllowed(req.method);
+      }
+
+      return notFound();
     }
 
     if (segs.length === 1 && segs[0] === "settings" && (m === "PUT" || m === "POST")) {
@@ -2403,6 +2747,9 @@ export class RefChatService {
 function mapPersona(row: Row) {
   const name = String(row.name || "");
   const rawAvatar = String(row.avatar_url || "");
+  const isStreamer = name.toLowerCase() === "kdeenoff" || String(row.badge || "").toUpperCase() === "STREAMER";
+  const spiceRaw = Number(row.spice_level);
+  const weightRaw = Number(row.activity_weight);
   return {
     id: Number(row.id),
     name,
@@ -2410,6 +2757,13 @@ function mapPersona(row: Row) {
     raw_avatar_url: rawAvatar,
     color: cleanColor(row.color),
     badge: String(row.badge || ""),
+    ai_enabled: row.ai_enabled === undefined ? !isStreamer : Number(row.ai_enabled) === 1,
+    archetype: String(row.archetype || (isStreamer ? "streamer" : "regular")),
+    bio_prompt: String(row.bio_prompt || ""),
+    style: parsePersonaStyle(row.style_json),
+    spice_level: Number.isFinite(spiceRaw) ? Math.max(1, Math.min(3, Math.trunc(spiceRaw))) : 2,
+    activity_weight: Number.isFinite(weightRaw) ? Math.max(0, Math.min(10, weightRaw)) : isStreamer ? 0 : 1.0,
+    last_ai_post_at: Number(row.last_ai_post_at) || 0,
     created_at: Number(row.created_at) || 0,
   };
 }

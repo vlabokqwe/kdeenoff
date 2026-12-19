@@ -18,6 +18,7 @@ import {
 } from "../../lib/types";
 import { useSession } from "../../state/session";
 import {
+  IconBolt,
   IconCheck,
   IconEdit,
   IconPlus,
@@ -25,17 +26,24 @@ import {
   IconTrash,
   IconUpload,
 } from "./AdminIcons";
+import { RefChatAiDirectorPanel } from "./RefChatAiDirectorPanel";
+import { RefChatPersonasPanel } from "./RefChatPersonasPanel";
 import {
   fmtDateTime,
   fmtShortDate,
   fromLocalISO,
   relTime,
   toLocalISO,
+  type AdminAiSnapshot,
   type AdminChatCatalogItem,
   type AdminChatMessage,
   type AdminChatPersona,
   type AdminChatSettings,
+  type AiCopilotSuggestion,
   type ToastKind,
+  type VeniceAccountOverview,
+  type VeniceModelOption,
+  type VeniceRemoteKeyItem,
 } from "./adminTypes";
 
 interface RefChatTabProps {
@@ -48,7 +56,12 @@ interface LeaderboardPlayerOption {
   wagered_cents: number;
 }
 
-type FeedFilter = "all" | "real" | "simulated";
+type FeedFilter = "all" | "real" | "ai" | "simulated";
+type StudioSubTab = "director" | "compose" | "personas" | "config";
+
+function isAiGeneratedMessage(msg: AdminChatMessage): boolean {
+  return Boolean(msg.ai_source && msg.ai_source.startsWith("venice"));
+}
 
 export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
   const { account } = useSession();
@@ -61,6 +74,46 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
   const [catalog, setCatalog] = useState<AdminChatCatalogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<FeedFilter>("all");
+  const [studioTab, setStudioTab] = useState<StudioSubTab>("director");
+  const [ai, setAi] = useState<AdminAiSnapshot | null>(null);
+
+  // Venice.ai Config & Logs state
+  const [veniceKeyInput, setVeniceKeyInput] = useState("");
+  const [clearVeniceKeyReq, setClearVeniceKeyReq] = useState(false);
+  const [veniceAdminKeyInput, setVeniceAdminKeyInput] = useState("");
+  const [clearVeniceAdminKeyReq, setClearVeniceAdminKeyReq] = useState(false);
+  const [autoProvision, setAutoProvision] = useState(true);
+  const [rotateDays, setRotateDays] = useState("30");
+  const [revokeOldOnRotate, setRevokeOldOnRotate] = useState(true);
+  const [keyLimitUsd, setKeyLimitUsd] = useState("0");
+  const [keyLimitDiem, setKeyLimitDiem] = useState("0");
+  const [mintingKey, setMintingKey] = useState(false);
+  const [inspectingAccount, setInspectingAccount] = useState(false);
+  const [revokingKeyId, setRevokingKeyId] = useState<string | null>(null);
+  const [veniceAccount, setVeniceAccount] = useState<VeniceAccountOverview | null>(null);
+  const [veniceRemoteKeys, setVeniceRemoteKeys] = useState<VeniceRemoteKeyItem[]>([]);
+  const [veniceKeysOpen, setVeniceKeysOpen] = useState(false);
+  const [veniceKeysHasAdmin, setVeniceKeysHasAdmin] = useState(false);
+  const [veniceModel, setVeniceModel] = useState("venice-uncensored");
+  const [veniceModels, setVeniceModels] = useState<VeniceModelOption[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [aiMinInterval, setAiMinInterval] = useState("180");
+  const [aiMaxInterval, setAiMaxInterval] = useState("720");
+  const [aiReplyChance, setAiReplyChance] = useState("45");
+  const [aiEmoteChance, setAiEmoteChance] = useState("25");
+  const [aiMaxCallsHr, setAiMaxCallsHr] = useState("30");
+  const [aiMaxMsgsDay, setAiMaxMsgsDay] = useState("250");
+  const [savingAiConfig, setSavingAiConfig] = useState(false);
+  const [showAiLogs, setShowAiLogs] = useState(false);
+
+  // AI Co-Pilot state
+  const [rewriteVariants, setRewriteVariants] = useState<string[]>([]);
+  const [rewriting, setRewriting] = useState(false);
+  const [copilotMsgId, setCopilotMsgId] = useState<number | null>(null);
+  const [copilotLoadingId, setCopilotLoadingId] = useState<number | null>(null);
+  const [copilotSuggestions, setCopilotSuggestions] = useState<AiCopilotSuggestion[]>([]);
+  const [copilotSendingIdx, setCopilotSendingIdx] = useState<number | null>(null);
+  const [reactWaveBusyId, setReactWaveBusyId] = useState<number | null>(null);
 
   // Inline message editing
   const [editingMsgId, setEditingMsgId] = useState<number | null>(null);
@@ -114,6 +167,22 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
   const [savingSettings, setSavingSettings] = useState(false);
   const [clearingMode, setClearingMode] = useState<string | null>(null);
 
+  const syncVeniceFormFromSnapshot = useCallback((snap: AdminAiSnapshot) => {
+    const s = snap.settings;
+    setVeniceModel(s.model || "venice-uncensored");
+    setAutoProvision(s.autoProvision !== false);
+    setRotateDays(String(s.rotateDays ?? 30));
+    setRevokeOldOnRotate(s.revokeOldOnRotate !== false);
+    setKeyLimitUsd(String(s.keyLimitUsd ?? 0));
+    setKeyLimitDiem(String(s.keyLimitDiem ?? 0));
+    setAiMinInterval(String(s.minIntervalSec || 180));
+    setAiMaxInterval(String(s.maxIntervalSec || 720));
+    setAiReplyChance(String(s.replyChancePct ?? 45));
+    setAiEmoteChance(String(s.emoteChancePct ?? 25));
+    setAiMaxCallsHr(String(s.maxCallsPerHour || 30));
+    setAiMaxMsgsDay(String(s.maxMsgsPerDay || 250));
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -123,11 +192,16 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
         leaderboardPlayers?: LeaderboardPlayerOption[];
         catalog?: AdminChatCatalogItem[];
         settings?: AdminChatSettings;
+        ai?: AdminAiSnapshot;
       }>("/api/admin/chat");
       setMessages(Array.isArray(res.messages) ? res.messages : []);
       setPersonas(Array.isArray(res.personas) ? res.personas : []);
       setLbPlayers(Array.isArray(res.leaderboardPlayers) ? res.leaderboardPlayers : []);
       setCatalog(Array.isArray(res.catalog) ? res.catalog : []);
+      if (res.ai) {
+        setAi(res.ai);
+        syncVeniceFormFromSnapshot(res.ai);
+      }
       if (res.settings) {
         setMinWagerDollars((res.settings.minWageredCents / 100).toFixed(2));
         setLocked(Boolean(res.settings.locked));
@@ -144,7 +218,7 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, [notify, syncVeniceFormFromSnapshot]);
 
   useEffect(() => {
     void load();
@@ -537,6 +611,282 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
     }
   };
 
+  const handleLoadVeniceModels = async () => {
+    setLoadingModels(true);
+    try {
+      const res = await adminApi<{
+        ok?: boolean;
+        models?: VeniceModelOption[];
+        defaultUncensored?: string;
+      }>("/api/admin/chat/ai/models", {
+        method: "POST",
+        body: veniceKeyInput.trim() ? { apiKey: veniceKeyInput.trim() } : {},
+      });
+      const list = Array.isArray(res.models) ? res.models : [];
+      setVeniceModels(list);
+      const uncensoredCount = list.filter((m) => m.uncensored).length;
+      if (res.defaultUncensored && (!veniceModel || veniceModel === "venice-uncensored")) {
+        setVeniceModel(res.defaultUncensored);
+      }
+      notify(`Connected! Loaded ${list.length} text models (${uncensoredCount} uncensored)`, "success");
+    } catch (err) {
+      notify(`Venice connection failed: ${errorCode(err)}`, "error");
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
+  const handleInspectVeniceAccount = async () => {
+    setInspectingAccount(true);
+    try {
+      const res = await adminApi<{
+        ok?: boolean;
+        account?: VeniceAccountOverview | null;
+        keys?: VeniceRemoteKeyItem[];
+        hasAdminAccess?: boolean;
+        keysError?: string;
+        balanceError?: string;
+      }>("/api/admin/chat/ai/keys/inspect", {
+        method: "POST",
+        body: veniceAdminKeyInput.trim() ? { adminKey: veniceAdminKeyInput.trim() } : {},
+      });
+      setVeniceAccount(res.account || null);
+      setVeniceRemoteKeys(Array.isArray(res.keys) ? res.keys : []);
+      setVeniceKeysHasAdmin(Boolean(res.hasAdminAccess));
+      setVeniceKeysOpen(true);
+      if (res.keysError) {
+        notify(`Loaded balances, key list warning: ${res.keysError}`, "info");
+      } else {
+        notify("Loaded live Venice balance & key fleet", "success");
+      }
+    } catch (err) {
+      notify(`Venice inspect failed: ${errorCode(err)}`, "error");
+    } finally {
+      setInspectingAccount(false);
+    }
+  };
+
+  const handleMintManagedKey = async () => {
+    setMintingKey(true);
+    try {
+      const trimmedAdmin = veniceAdminKeyInput.trim();
+      const res = await adminApi<{
+        ok?: boolean;
+        key?: { id: string; last6: string; expiresAt: number };
+        ai?: AdminAiSnapshot;
+      }>("/api/admin/chat/ai/keys/provision", {
+        method: "POST",
+        body: {
+          ...(trimmedAdmin ? { adminKey: trimmedAdmin, saveAdminKey: true } : {}),
+        },
+      });
+      if (res.ai) {
+        setAi(res.ai);
+        syncVeniceFormFromSnapshot(res.ai);
+      }
+      if (trimmedAdmin) {
+        setVeniceAdminKeyInput("");
+        setClearVeniceAdminKeyReq(false);
+      }
+      notify(`Minted dedicated INFERENCE key ...${res.key?.last6 || ""}`, "success");
+      if (veniceKeysOpen) {
+        void handleInspectVeniceAccount();
+      }
+    } catch (err) {
+      notify(`Key mint failed: ${errorCode(err)}`, "error");
+    } finally {
+      setMintingKey(false);
+    }
+  };
+
+  const handleRevokeRemoteKey = async (keyId: string) => {
+    setRevokingKeyId(keyId);
+    try {
+      const res = await adminApi<{ ok?: boolean; ai?: AdminAiSnapshot }>(
+        `/api/admin/chat/ai/keys/${encodeURIComponent(keyId)}`,
+        { method: "DELETE" },
+      );
+      if (res.ai) {
+        setAi(res.ai);
+        syncVeniceFormFromSnapshot(res.ai);
+      }
+      setVeniceRemoteKeys((prev) => prev.filter((k) => k.id !== keyId));
+      notify("Revoked remote Venice INFERENCE key", "info");
+    } catch (err) {
+      notify(`Revoke failed: ${errorCode(err)}`, "error");
+    } finally {
+      setRevokingKeyId(null);
+    }
+  };
+
+  const handleSaveVeniceConfig = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingAiConfig(true);
+    try {
+      const body: Record<string, unknown> = {
+        model: veniceModel.trim() || "venice-uncensored",
+        autoProvision,
+        rotateDays: Math.max(0, Math.min(365, Number(rotateDays) || 0)),
+        revokeOldOnRotate,
+        keyLimitUsd: Math.max(0, Number(keyLimitUsd) || 0),
+        keyLimitDiem: Math.max(0, Number(keyLimitDiem) || 0),
+        minIntervalSec: Math.max(20, Number(aiMinInterval) || 180),
+        maxIntervalSec: Math.max(30, Number(aiMaxInterval) || 720),
+        replyChancePct: Math.max(0, Math.min(100, Number(aiReplyChance) || 45)),
+        emoteChancePct: Math.max(0, Math.min(100, Number(aiEmoteChance) || 25)),
+        maxCallsPerHour: Math.max(1, Math.min(500, Number(aiMaxCallsHr) || 30)),
+        maxMsgsPerDay: Math.max(1, Math.min(5000, Number(aiMaxMsgsDay) || 250)),
+      };
+      if (clearVeniceKeyReq) {
+        body.veniceApiKey = "";
+      } else if (veniceKeyInput.trim()) {
+        body.veniceApiKey = veniceKeyInput.trim();
+      }
+      if (clearVeniceAdminKeyReq) {
+        body.veniceAdminKey = "";
+      } else if (veniceAdminKeyInput.trim()) {
+        body.veniceAdminKey = veniceAdminKeyInput.trim();
+      }
+      const res = await adminApi<{ ok?: boolean; ai?: AdminAiSnapshot }>(
+        "/api/admin/chat/ai/settings",
+        { method: "PUT", body },
+      );
+      if (res.ai) {
+        setAi(res.ai);
+        syncVeniceFormFromSnapshot(res.ai);
+      }
+      setVeniceKeyInput("");
+      setClearVeniceKeyReq(false);
+      setVeniceAdminKeyInput("");
+      setClearVeniceAdminKeyReq(false);
+      notify("Venice.ai settings saved", "success");
+    } catch (err) {
+      notify(`Save failed: ${errorCode(err)}`, "error");
+    } finally {
+      setSavingAiConfig(false);
+    }
+  };
+
+  const handleRewriteDraft = async () => {
+    if (!content.trim()) {
+      notify("Write a rough message first", "error");
+      return;
+    }
+    setRewriting(true);
+    try {
+      const res = await adminApi<{ ok?: boolean; variants?: string[] }>(
+        "/api/admin/chat/ai/copilot",
+        {
+          method: "POST",
+          body: {
+            mode: "rewrite",
+            author_name: authorName.trim(),
+            author_badge: authorBadge,
+            draft: content.trim(),
+          },
+        },
+      );
+      setRewriteVariants(Array.isArray(res.variants) ? res.variants : []);
+    } catch (err) {
+      notify(`Rewrite failed: ${errorCode(err)}`, "error");
+    } finally {
+      setRewriting(false);
+    }
+  };
+
+  const handleSuggestReplies = async (msgId: number) => {
+    if (copilotMsgId === msgId && copilotSuggestions.length > 0) {
+      setCopilotMsgId(null);
+      setCopilotSuggestions([]);
+      return;
+    }
+    setCopilotMsgId(msgId);
+    setCopilotLoadingId(msgId);
+    setCopilotSuggestions([]);
+    try {
+      const res = await adminApi<{ ok?: boolean; suggestions?: AiCopilotSuggestion[] }>(
+        "/api/admin/chat/ai/copilot",
+        { method: "POST", body: { mode: "suggest_replies", messageId: msgId } },
+      );
+      setCopilotSuggestions(Array.isArray(res.suggestions) ? res.suggestions : []);
+    } catch (err) {
+      setCopilotMsgId(null);
+      notify(`AI Reply failed: ${errorCode(err)}`, "error");
+    } finally {
+      setCopilotLoadingId(null);
+    }
+  };
+
+  const handleSendCopilotReply = async (
+    targetMsg: AdminChatMessage,
+    suggestion: AiCopilotSuggestion,
+    idx: number,
+  ) => {
+    setCopilotSendingIdx(idx);
+    try {
+      await adminApi("/api/admin/chat/send", {
+        method: "POST",
+        body: {
+          author_name: suggestion.author_name,
+          author_badge: suggestion.author_badge,
+          author_color: suggestion.author_color,
+          author_avatar: suggestion.author_avatar,
+          content: suggestion.content,
+          reply_to_id: targetMsg.id,
+          mention_reply: true,
+          ai_source: "venice_copilot",
+          ai_model: suggestion.ai_model,
+          ...(suggestion.media_url
+            ? {
+                media_url: suggestion.media_url,
+                media_kind: suggestion.media_kind || "sticker",
+                media_alt: suggestion.media_alt || "",
+              }
+            : {}),
+        },
+      });
+      setCopilotMsgId(null);
+      setCopilotSuggestions([]);
+      await load();
+      onChanged();
+      notify(`Posted AI reply as ${suggestion.author_name}`, "success");
+    } catch (err) {
+      notify(`Send failed: ${errorCode(err)}`, "error");
+    } finally {
+      setCopilotSendingIdx(null);
+    }
+  };
+
+  const handleReactWave = async (msgId: number) => {
+    setReactWaveBusyId(msgId);
+    try {
+      const res = await adminApi<{ ok?: boolean; reactions?: string[]; ai?: AdminAiSnapshot }>(
+        "/api/admin/chat/ai/trigger",
+        { method: "POST", body: { kind: "reaction_wave", messageId: msgId, count: 3 } },
+      );
+      if (res.ai) setAi(res.ai);
+      await load();
+      onChanged();
+      notify(`Queued reaction wave (${(res.reactions || []).join(", ")})`, "success");
+    } catch (err) {
+      notify(`Reaction wave failed: ${errorCode(err)}`, "error");
+    } finally {
+      setReactWaveBusyId(null);
+    }
+  };
+
+  const handleLoadMessagesQuiet = useCallback(async () => {
+    try {
+      const res = await adminApi<{ messages?: AdminChatMessage[] }>("/api/admin/chat");
+      if (Array.isArray(res.messages)) {
+        setMessages(res.messages);
+        onChanged();
+      }
+    } catch {
+      /* ignore quiet refresh failure */
+    }
+  }, [onChanged]);
+
   const activeCatalogItems = useMemo(
     () => catalog.filter((c) => c.kind === catalogTab),
     [catalog, catalogTab],
@@ -545,7 +895,8 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
   const filteredMessages = useMemo(() => {
     return messages.filter((m) => {
       if (filter === "real") return !m.is_simulated;
-      if (filter === "simulated") return Boolean(m.is_simulated);
+      if (filter === "ai") return Boolean(m.is_simulated) && isAiGeneratedMessage(m);
+      if (filter === "simulated") return Boolean(m.is_simulated) && !isAiGeneratedMessage(m);
       return true;
     });
   }, [messages, filter]);
@@ -579,9 +930,59 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
         className="kadm-chat-studio"
         style={!canStudio ? { gridTemplateColumns: "1fr" } : undefined}
       >
-        {/* Left: Composer + Library + Settings */}
+        {/* Left: AI Director / Composer / Personas / Venice & Gate */}
         {canStudio && (
         <div className="kadm-stack">
+          <div className="kadm-seg" style={{ width: "100%" }}>
+            {(
+              [
+                ["director", "AI Director"],
+                ["compose", "Compose & Media"],
+                ["personas", `Personas (${personas.length})`],
+                ["config", "Venice & Gate"],
+              ] as Array<[StudioSubTab, string]>
+            ).map(([k, lbl]) => (
+              <button
+                key={k}
+                type="button"
+                className={`kadm-seg__btn${studioTab === k ? " is-active" : ""}`}
+                onClick={() => setStudioTab(k)}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          {studioTab === "director" && (
+            <RefChatAiDirectorPanel
+              ai={ai}
+              onAiUpdate={(next) => {
+                setAi(next);
+                syncVeniceFormFromSnapshot(next);
+              }}
+              onMessagesChanged={() => void handleLoadMessagesQuiet()}
+              onOpenVeniceConfig={() => setStudioTab("config")}
+              notify={notify}
+            />
+          )}
+
+          {studioTab === "personas" && (
+            <RefChatPersonasPanel
+              personas={personas}
+              archetypes={ai?.archetypes || []}
+              apiKeyConfigured={Boolean(ai?.settings.apiKeyConfigured)}
+              onReload={load}
+              onAiUpdate={(next) => setAi(next)}
+              onPickForComposer={(p) => {
+                applyPersona(p);
+                setStudioTab("compose");
+              }}
+              notify={notify}
+            />
+          )}
+
+          {studioTab === "compose" && (
+          <>
           <form className="kadm-card kadm-panel" onSubmit={(e) => void handleSend(e)}>
             <div className="kadm-panel__head">
               <h3 className="kadm-panel__title">Send as Player / Persona</h3>
@@ -724,7 +1125,18 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
               </label>
 
               <label className="kadm-field kadm-field--full">
-                <span className="kadm-field__label">Message</span>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <span className="kadm-field__label">Message</span>
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                    disabled={rewriting || !content.trim() || !ai?.settings.apiKeyConfigured}
+                    onClick={() => void handleRewriteDraft()}
+                  >
+                    <IconBolt size={12} />
+                    <span>{rewriting ? "Rewriting…" : "Rewrite as Persona"}</span>
+                  </button>
+                </div>
                 <textarea
                   className="kadm-textarea"
                   rows={3}
@@ -739,6 +1151,24 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
                     }
                   }}
                 />
+                {rewriteVariants.length > 0 && (
+                  <div className="kadm-ai-suggestions">
+                    {rewriteVariants.map((variant, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        className="kadm-ai-suggestion-btn"
+                        onClick={() => {
+                          setContent(variant);
+                          setRewriteVariants([]);
+                        }}
+                      >
+                        <span>{variant}</span>
+                        <span className="kadm-badge kadm-badge--info">Use</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </label>
 
               <div className="kadm-field kadm-field--full">
@@ -1066,6 +1496,500 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
               </div>
             )}
           </form>
+          </>
+          )}
+
+          {studioTab === "config" && (
+          <>
+          {/* Venice.ai Connection & Guardrails */}
+          <form className="kadm-card kadm-panel" onSubmit={(e) => void handleSaveVeniceConfig(e)}>
+            <div className="kadm-panel__head">
+              <h3 className="kadm-panel__title">Venice.ai API &amp; Budget Guardrails</h3>
+              <span
+                className={`kadm-badge ${ai?.settings.apiKeyConfigured ? "kadm-badge--live" : "kadm-badge--warn"}`}
+              >
+                {ai?.settings.apiKeyConfigured ? "KEY READY" : "NO KEY"}
+              </span>
+            </div>
+
+            <div className="kadm-form-grid">
+              <div className="kadm-field kadm-field--full">
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <span className="kadm-field__label">Venice Admin API Key (Auto-Provisioning)</span>
+                  <span
+                    className={`kadm-badge ${ai?.settings.adminKeyConfigured ? "kadm-badge--info" : "kadm-badge--muted"}`}
+                  >
+                    {ai?.settings.adminKeyConfigured ? "ADMIN KEY SET" : "OPTIONAL"}
+                  </span>
+                </div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <input
+                    type="password"
+                    className="kadm-input"
+                    style={{ flex: "1 1 200px" }}
+                    autoComplete="off"
+                    placeholder={
+                      clearVeniceAdminKeyReq
+                        ? "Admin key will be cleared on save"
+                        : ai?.settings.hasVeniceAdminKey
+                          ? "Saved in DB (enter new ADMIN key to replace)"
+                          : ai?.settings.envVeniceAdminKeyDetected
+                            ? "Using VENICE_ADMIN_API_KEY from .env"
+                            : "Paste Venice ADMIN key to auto-mint INFERENCE keys…"
+                    }
+                    value={veniceAdminKeyInput}
+                    onChange={(e) => {
+                      setVeniceAdminKeyInput(e.target.value);
+                      if (clearVeniceAdminKeyReq) setClearVeniceAdminKeyReq(false);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--primary kadm-btn--xs"
+                    disabled={mintingKey || (!ai?.settings.adminKeyConfigured && !veniceAdminKeyInput.trim())}
+                    onClick={() => void handleMintManagedKey()}
+                  >
+                    <IconBolt size={12} />
+                    <span>
+                      {mintingKey
+                        ? "Minting…"
+                        : veniceAdminKeyInput.trim()
+                          ? "Save & Mint Key"
+                          : ai?.settings.managedKeyLast6
+                            ? "Rotate Key Now"
+                            : "Mint Key Now"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                    disabled={
+                      inspectingAccount ||
+                      (!ai?.settings.apiKeyConfigured && !veniceAdminKeyInput.trim() && !ai?.settings.adminKeyConfigured)
+                    }
+                    onClick={() => void handleInspectVeniceAccount()}
+                  >
+                    <IconRefresh size={12} />
+                    <span>{inspectingAccount ? "Checking…" : "Balance & Keys"}</span>
+                  </button>
+                  {ai?.settings.hasVeniceAdminKey && !clearVeniceAdminKeyReq && (
+                    <button
+                      type="button"
+                      className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                      onClick={() => {
+                        setClearVeniceAdminKeyReq(true);
+                        setVeniceAdminKeyInput("");
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <span className="kadm-field__hint">
+                  Least-privilege flow: the app uses the ADMIN key only to mint, cap, rotate, and self-heal dedicated <code>INFERENCE</code> keys for chat completions.
+                </span>
+              </div>
+
+              {ai?.settings.managedKeyLast6 && (
+                <div className="kadm-field kadm-field--full">
+                  <div className="kadm-ai-managed-key">
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                      <span className="kadm-badge kadm-badge--live">MANAGED</span>
+                      <strong>INFERENCE ••••••{ai.settings.managedKeyLast6}</strong>
+                    </div>
+                    <span className="kadm-subtext">
+                      {ai.settings.managedKeyCreatedAt > 0
+                        ? `Minted ${relTime(ai.settings.managedKeyCreatedAt)}`
+                        : "Active managed key"}
+                      {ai.settings.managedKeyExpiresAt > 0
+                        ? ` · Expires ${fmtShortDate(ai.settings.managedKeyExpiresAt)}`
+                        : " · No expiry"}
+                      {ai.settings.keyLimitUsd > 0 ? ` · $${ai.settings.keyLimitUsd} cap` : ""}
+                      {ai.settings.keyLimitDiem > 0 ? ` · ${ai.settings.keyLimitDiem} DIEM cap` : ""}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {(ai?.settings.adminKeyConfigured || veniceAdminKeyInput.trim()) && (
+                <>
+                  <label className="kadm-switch-row kadm-field--full">
+                    <div>
+                      <strong>Auto-Create &amp; Self-Heal Inference Keys</strong>
+                      <span className="kadm-field__hint">
+                        Automatically mint a fresh INFERENCE key when missing, expiring (&lt;24h), or returning 401/403.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={autoProvision}
+                      onChange={(e) => setAutoProvision(e.target.checked)}
+                    />
+                  </label>
+
+                  <label className="kadm-switch-row kadm-field--full">
+                    <div>
+                      <strong>Revoke Old Managed Key on Rotate</strong>
+                      <span className="kadm-field__hint">
+                        Clean up the previous auto-minted key after the replacement key is saved.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={revokeOldOnRotate}
+                      onChange={(e) => setRevokeOldOnRotate(e.target.checked)}
+                    />
+                  </label>
+
+                  <label className="kadm-field">
+                    <span className="kadm-field__label">Auto-Rotate (Days, 0=Never)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={365}
+                      className="kadm-input kadm-input--num"
+                      value={rotateDays}
+                      onChange={(e) => setRotateDays(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="kadm-field">
+                    <span className="kadm-field__label">Per-Key USD Cap (0=None)</span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      className="kadm-input kadm-input--num"
+                      value={keyLimitUsd}
+                      onChange={(e) => setKeyLimitUsd(e.target.value)}
+                    />
+                  </label>
+
+                  <label className="kadm-field">
+                    <span className="kadm-field__label">Per-Key DIEM Cap (0=None)</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={0}
+                      className="kadm-input kadm-input--num"
+                      value={keyLimitDiem}
+                      onChange={(e) => setKeyLimitDiem(e.target.value)}
+                    />
+                  </label>
+                </>
+              )}
+
+              {veniceKeysOpen && (
+                <div className="kadm-field kadm-field--full">
+                  <div className="kadm-ai-preview-box" style={{ marginTop: 0 }}>
+                    <div className="kadm-ai-preview-head">
+                      <strong>Venice Account &amp; Key Fleet</strong>
+                      <button
+                        type="button"
+                        className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                        onClick={() => setVeniceKeysOpen(false)}
+                      >
+                        Close
+                      </button>
+                    </div>
+
+                    {veniceAccount && (
+                      <div className="kadm-ai-metrics" style={{ marginBottom: veniceKeysHasAdmin ? 10 : 0 }}>
+                        <div className="kadm-ai-metric">
+                          <span>USD Balance</span>
+                          <strong>
+                            {veniceAccount.balances.usd !== null
+                              ? `$${veniceAccount.balances.usd.toFixed(2)}`
+                              : "—"}
+                          </strong>
+                        </div>
+                        <div className="kadm-ai-metric">
+                          <span>DIEM Balance</span>
+                          <strong>
+                            {veniceAccount.balances.diem !== null
+                              ? veniceAccount.balances.diem.toFixed(3)
+                              : "—"}
+                          </strong>
+                        </div>
+                        <div className="kadm-ai-metric">
+                          <span>Tier</span>
+                          <strong>{veniceAccount.apiTier || "—"}</strong>
+                        </div>
+                        <div className="kadm-ai-metric">
+                          <span>Access</span>
+                          <strong>{veniceAccount.accessPermitted ? "OK" : "LIMITED"}</strong>
+                        </div>
+                      </div>
+                    )}
+
+                    {veniceKeysHasAdmin && (
+                      <div className="kadm-ai-queue-list">
+                        {veniceRemoteKeys.length === 0 ? (
+                          <span className="kadm-muted">No remote keys returned.</span>
+                        ) : (
+                          veniceRemoteKeys.map((rk) => {
+                            const isAdminKey = String(rk.apiKeyType).toUpperCase() === "ADMIN";
+                            return (
+                              <div
+                                key={rk.id}
+                                className={`kadm-ai-queue-item${rk.isManagedActive ? " is-scheduled" : ""}`}
+                              >
+                                <div className="kadm-ai-queue-meta">
+                                  <span
+                                    className={`kadm-badge ${isAdminKey ? "kadm-badge--warn" : "kadm-badge--info"}`}
+                                  >
+                                    {rk.apiKeyType}
+                                  </span>
+                                  {rk.isManagedActive && (
+                                    <span className="kadm-badge kadm-badge--live">ACTIVE</span>
+                                  )}
+                                  <strong>{rk.description || "Unnamed key"}</strong>
+                                  <span className="kadm-subtext">
+                                    ••••{rk.lastSixChars || rk.id.slice(-6)}
+                                  </span>
+                                  {!isAdminKey && (
+                                    <button
+                                      type="button"
+                                      className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                                      style={{ marginLeft: "auto" }}
+                                      disabled={revokingKeyId === rk.id}
+                                      onClick={() => void handleRevokeRemoteKey(rk.id)}
+                                    >
+                                      <IconTrash size={11} />
+                                      <span>{revokingKeyId === rk.id ? "…" : "Revoke"}</span>
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="kadm-subtext" style={{ marginTop: 2 }}>
+                                  {rk.expiresAt
+                                    ? `Expires ${rk.expiresAt.slice(0, 10)}`
+                                    : "No expiry"}
+                                  {rk.consumptionLimits.usd !== null
+                                    ? ` · Cap $${rk.consumptionLimits.usd}`
+                                    : ""}
+                                  {rk.consumptionLimits.diem !== null
+                                    ? ` · Cap ${rk.consumptionLimits.diem} DIEM`
+                                    : ""}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="kadm-field kadm-field--full">
+                <span className="kadm-field__label">Direct Inference API Key (Manual Override)</span>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <input
+                    type="password"
+                    className="kadm-input"
+                    style={{ flex: "1 1 200px" }}
+                    autoComplete="off"
+                    placeholder={
+                      clearVeniceKeyReq
+                        ? "Key will be cleared on save"
+                        : ai?.settings.managedKeyLast6
+                          ? `Managed key ••••••${ai.settings.managedKeyLast6} active (enter to override)`
+                          : ai?.settings.hasVeniceApiKey
+                            ? "Saved in DB (enter new key to replace)"
+                            : ai?.settings.envVeniceKeyDetected
+                              ? "Using VENICE_API_KEY from .env"
+                              : "Or paste an INFERENCE-only Venice.ai API key…"
+                    }
+                    value={veniceKeyInput}
+                    onChange={(e) => {
+                      setVeniceKeyInput(e.target.value);
+                      if (clearVeniceKeyReq) setClearVeniceKeyReq(false);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="kadm-btn kadm-btn--secondary kadm-btn--xs"
+                    disabled={loadingModels}
+                    onClick={() => void handleLoadVeniceModels()}
+                  >
+                    <IconRefresh size={12} />
+                    <span>{loadingModels ? "Loading…" : "Test & Load Models"}</span>
+                  </button>
+                  {ai?.settings.hasVeniceApiKey && !clearVeniceKeyReq && (
+                    <button
+                      type="button"
+                      className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                      onClick={() => {
+                        setClearVeniceKeyReq(true);
+                        setVeniceKeyInput("");
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <span className="kadm-field__hint">
+                  Requests automatically send <code>include_venice_system_prompt: false</code> for authentic uncensored chat output.
+                </span>
+              </div>
+
+              <label className="kadm-field kadm-field--full">
+                <span className="kadm-field__label">Model ID</span>
+                {veniceModels.length > 0 ? (
+                  <select
+                    className="kadm-select"
+                    value={veniceModel}
+                    onChange={(e) => setVeniceModel(e.target.value)}
+                  >
+                    {!veniceModels.some((m) => m.id === veniceModel) && (
+                      <option value={veniceModel}>{veniceModel}</option>
+                    )}
+                    {veniceModels.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.uncensored ? "[UNCENSORED] " : ""}
+                        {m.id}
+                        {m.name && m.name !== m.id ? ` — ${m.name}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    className="kadm-input"
+                    value={veniceModel}
+                    placeholder="venice-uncensored"
+                    onChange={(e) => setVeniceModel(e.target.value)}
+                  />
+                )}
+              </label>
+
+              <label className="kadm-field">
+                <span className="kadm-field__label">Min Scene Interval (s)</span>
+                <input
+                  type="number"
+                  min={20}
+                  max={7200}
+                  className="kadm-input kadm-input--num"
+                  value={aiMinInterval}
+                  onChange={(e) => setAiMinInterval(e.target.value)}
+                />
+              </label>
+
+              <label className="kadm-field">
+                <span className="kadm-field__label">Max Scene Interval (s)</span>
+                <input
+                  type="number"
+                  min={30}
+                  max={14400}
+                  className="kadm-input kadm-input--num"
+                  value={aiMaxInterval}
+                  onChange={(e) => setAiMaxInterval(e.target.value)}
+                />
+              </label>
+
+              <label className="kadm-field">
+                <span className="kadm-field__label">User Reply Chance (%)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  className="kadm-input kadm-input--num"
+                  value={aiReplyChance}
+                  onChange={(e) => setAiReplyChance(e.target.value)}
+                />
+              </label>
+
+              <label className="kadm-field">
+                <span className="kadm-field__label">Emote / 7TV Chance (%)</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  className="kadm-input kadm-input--num"
+                  value={aiEmoteChance}
+                  onChange={(e) => setAiEmoteChance(e.target.value)}
+                />
+              </label>
+
+              <label className="kadm-field">
+                <span className="kadm-field__label">Max API Calls / Hour</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  className="kadm-input kadm-input--num"
+                  value={aiMaxCallsHr}
+                  onChange={(e) => setAiMaxCallsHr(e.target.value)}
+                />
+              </label>
+
+              <label className="kadm-field">
+                <span className="kadm-field__label">Max AI Msgs / Day</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={5000}
+                  className="kadm-input kadm-input--num"
+                  value={aiMaxMsgsDay}
+                  onChange={(e) => setAiMaxMsgsDay(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="kadm-form-foot" style={{ justifyContent: "space-between" }}>
+              <button
+                type="button"
+                className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                onClick={() => setShowAiLogs((v) => !v)}
+              >
+                {showAiLogs ? "Hide Call Logs" : `Show Call Logs (${ai?.logs.length ?? 0})`}
+              </button>
+              <button
+                type="submit"
+                className="kadm-btn kadm-btn--primary kadm-btn--sm"
+                disabled={savingAiConfig}
+              >
+                <IconCheck size={14} />
+                <span>{savingAiConfig ? "Saving…" : "Save Venice Config"}</span>
+              </button>
+            </div>
+
+            {showAiLogs && (
+              <div className="kadm-ai-logs-wrap">
+                {!ai?.logs.length ? (
+                  <p className="kadm-muted" style={{ margin: 0 }}>No Venice API calls recorded yet.</p>
+                ) : (
+                  <div className="kadm-ai-logs-list">
+                    {ai.logs.map((log) => (
+                      <div key={log.id} className="kadm-ai-log-row">
+                        <span
+                          className={`kadm-badge ${
+                            log.status === "ok"
+                              ? "kadm-badge--live"
+                              : log.status === "error"
+                                ? "kadm-badge--warn"
+                                : "kadm-badge--muted"
+                          }`}
+                        >
+                          {log.status.toUpperCase()}
+                        </span>
+                        <strong>{log.kind}</strong>
+                        <span className="kadm-subtext">
+                          {log.prompt_tokens + log.completion_tokens} tok
+                        </span>
+                        <span className="kadm-subtext" style={{ marginLeft: "auto" }}>
+                          {relTime(log.created_at)}
+                        </span>
+                        <div className="kadm-ai-log-detail">
+                          {log.error_text || log.summary || log.model}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </form>
 
           <form className="kadm-card kadm-panel" onSubmit={(e) => void handleSaveSettings(e)}>
             <div className="kadm-panel__head">
@@ -1197,6 +2121,8 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
               </button>
             </div>
           </form>
+          </>
+          )}
         </div>
         )}
 
@@ -1231,7 +2157,8 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
               [
                 ["all", "All"],
                 ["real", "Real Users"],
-                ["simulated", "Simulated"],
+                ["ai", "AI"],
+                ["simulated", "Manual / Seed"],
               ] as const
             ).map(([k, lbl]) => (
               <button
@@ -1276,9 +2203,18 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
                           {msg.author_badge && (
                             <span className="kadm-badge kadm-badge--warn">{msg.author_badge}</span>
                           )}
-                          <span className="kadm-badge kadm-badge--muted">
-                            {msg.is_simulated ? "SIM" : "USER"}
-                          </span>
+                          {msg.is_simulated && isAiGeneratedMessage(msg) ? (
+                            <span
+                              className="kadm-badge kadm-badge--info"
+                              title={`Source: ${msg.ai_source}${msg.ai_model ? ` · Model: ${msg.ai_model}` : ""}`}
+                            >
+                              AI
+                            </span>
+                          ) : (
+                            <span className="kadm-badge kadm-badge--muted">
+                              {msg.is_simulated ? "SIM" : "USER"}
+                            </span>
+                          )}
                           <strong style={msg.author_color ? { color: msg.author_color } : undefined}>
                             {msg.author_name}
                           </strong>
@@ -1300,13 +2236,35 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
                         {(canModerate || canStudio) && (
                           <div className="kadm-row-actions">
                             {canStudio && (
-                              <button
-                                type="button"
-                                className="kadm-btn kadm-btn--ghost kadm-btn--xs"
-                                onClick={() => setReplyTarget(msg)}
-                              >
-                                Reply
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                                  disabled={copilotLoadingId === msg.id || !ai?.settings.apiKeyConfigured}
+                                  onClick={() => void handleSuggestReplies(msg.id)}
+                                >
+                                  <IconBolt size={11} />
+                                  <span>{copilotLoadingId === msg.id ? "…" : "AI Reply"}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                                  disabled={reactWaveBusyId === msg.id}
+                                  onClick={() => void handleReactWave(msg.id)}
+                                >
+                                  <span>{reactWaveBusyId === msg.id ? "…" : "React Wave"}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                                  onClick={() => {
+                                    setReplyTarget(msg);
+                                    setStudioTab("compose");
+                                  }}
+                                >
+                                  Reply
+                                </button>
+                              </>
                             )}
                             {canModerate && (
                               <>
@@ -1482,6 +2440,61 @@ export function RefChatTab({ notify, onChanged }: RefChatTabProps) {
                                   <span>{r.count}</span>
                                 </span>
                               ))}
+                            </div>
+                          )}
+                          {copilotMsgId === msg.id && (
+                            <div className="kadm-ai-suggestions" style={{ marginTop: 6 }}>
+                              {copilotLoadingId === msg.id ? (
+                                <span className="kadm-muted" style={{ fontSize: 12 }}>
+                                  Generating reply ideas via Venice…
+                                </span>
+                              ) : (
+                                copilotSuggestions.map((s, idx) => (
+                                  <div key={idx} className="kadm-ai-copilot-card">
+                                    <div style={{ minWidth: 0, flex: 1 }}>
+                                      <strong style={s.author_color ? { color: s.author_color, fontSize: 12 } : { fontSize: 12 }}>
+                                        {s.author_name}
+                                      </strong>
+                                      {s.emote_key && (
+                                        <span className="kadm-badge kadm-badge--muted" style={{ marginLeft: 5 }}>
+                                          +{s.emote_key}
+                                        </span>
+                                      )}
+                                      <p style={{ margin: "2px 0 0", fontSize: 12.5 }}>{s.content}</p>
+                                    </div>
+                                    <div style={{ display: "flex", gap: 4, flex: "none" }}>
+                                      <button
+                                        type="button"
+                                        className="kadm-btn kadm-btn--primary kadm-btn--xs"
+                                        disabled={copilotSendingIdx === idx}
+                                        onClick={() => void handleSendCopilotReply(msg, s, idx)}
+                                      >
+                                        {copilotSendingIdx === idx ? "…" : "Send"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="kadm-btn kadm-btn--ghost kadm-btn--xs"
+                                        onClick={() => {
+                                          setAuthorName(s.author_name);
+                                          setAuthorBadge(s.author_badge || "");
+                                          setAuthorColor(s.author_color || "#38BDF8");
+                                          setContent(s.content);
+                                          setReplyTarget(msg);
+                                          if (s.media_url) {
+                                            setMediaUrl(s.media_url);
+                                            setMediaKind((s.media_kind as RefChatMediaKind) || "sticker");
+                                            setMediaAlt(s.media_alt || "");
+                                          }
+                                          setCopilotMsgId(null);
+                                          setStudioTab("compose");
+                                        }}
+                                      >
+                                        Edit
+                                      </button>
+                                    </div>
+                                  </div>
+                                ))
+                              )}
                             </div>
                           )}
                         </>

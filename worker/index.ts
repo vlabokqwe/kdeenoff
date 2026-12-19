@@ -20,6 +20,7 @@ import {
 import { BOARD_SLUG_ROUTE_RE, ROUTE_ID_RE } from "../backend/src/common/validation";
 import { AppConfig } from "../backend/src/config/app-config";
 import { DevAccountService } from "../backend/src/dev-account/dev-account.service";
+import { RefChatAiService } from "../backend/src/ref-chat/ref-chat-ai.service";
 import { RefChatService } from "../backend/src/ref-chat/ref-chat.service";
 import {
   hasOpenStickerSource,
@@ -123,7 +124,8 @@ function buildServices(env: WorkerEnv) {
   const account = new AccountService(config, access, db, session);
   const devAccount = new DevAccountService(config, access, db, session);
   const blog = new BlogService(db, audit);
-  const refChat = new RefChatService(config, db, session, access, audit);
+  const refChatAi = new RefChatAiService(config, db, audit);
+  const refChat = new RefChatService(config, db, session, access, audit, refChatAi);
   const admin = new AdminService(
     db,
     audit,
@@ -149,6 +151,7 @@ function buildServices(env: WorkerEnv) {
     account,
     devAccount,
     blog,
+    refChatAi,
     refChat,
     admin,
   };
@@ -681,6 +684,13 @@ export default {
         } catch (err) {
           console.error(
             `[Cron] scheduled partner sync failed: ${(err as Error)?.message || err}`,
+          );
+        }
+        try {
+          await services.refChatAi.runScheduledTick();
+        } catch (err) {
+          console.error(
+            `[Cron] ref chat AI tick failed: ${(err as Error)?.message || err}`,
           );
         }
       })(),
